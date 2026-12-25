@@ -1,0 +1,5 @@
+<resources>
+    <!-- Home year and day bars. Kept as dimens. -->
+    <dimen name="bar_h">6dp</dimen>
+    <dimen name="bar_w">140dp</dimen>
+</resources>

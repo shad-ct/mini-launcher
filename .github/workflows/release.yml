@@ -1,0 +1,125 @@
+name: Release
+
+# Runs on every push to main. A release is only made when VERSION points at a tag that does not
+# exist yet, so bump VERSION (VERSION_NAME and VERSION_CODE) to ship.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      skip: ${{ steps.ver.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read version and check for an existing tag
+        id: ver
+        run: |
+          name="$(sed -n 's/^VERSION_NAME=//p' VERSION)"
+          code="$(sed -n 's/^VERSION_CODE=//p' VERSION)"
+          [ -n "$name" ] && [ -n "$code" ] || { echo "::error::VERSION must define VERSION_NAME and VERSION_CODE"; exit 1; }
+          tag="v$name"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags "https://github.com/${{ github.repository }}.git" "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag $tag already exists: skipping release. Bump VERSION to publish a new one."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Require signing secrets
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Repository secret $v is not set. Releases are never signed with the debug key; add KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_ALIAS (see CONTRIBUTING.md)."
+              exit 1
+            fi
+          done
+      - uses: actions/setup-java@v4
+        if: steps.ver.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK packages
+        if: steps.ver.outputs.skip != 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "platforms;android-36"
+      # zopfli makes the release APK match the local size. Installed in its own step, with no
+      # secrets in the environment and wheels only, so no package code runs next to the keystore.
+      - name: Install zopfli
+        run: |
+          python3 -m pip install --quiet --only-binary=:all: --target "$RUNNER_TEMP/zp" zopfli==0.4.3
+      - name: Build and sign with the release key
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          ks="$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
+          export MINI_KEYSTORE="$ks" MINI_KS_PASS="$KEYSTORE_PASSWORD" MINI_KS_ALIAS="$KEY_ALIAS"
+          export ZOPFLI_PATH="$RUNNER_TEMP/zp"
+          app/build.sh
+          app/build-aab.sh
+          rm -f "$ks"
+          mkdir -p dist
+          cp app/build/mini-launcher.apk "dist/MiniLauncher-$TAG.apk"
+          cp app/build-aab/mini-launcher.aab "dist/MiniLauncher-$TAG.aab"
+          (cd dist && sha256sum "MiniLauncher-$TAG.apk" "MiniLauncher-$TAG.aab" > "MiniLauncher-$TAG.sha256")
+      - name: Extract release notes from CHANGELOG.md
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          awk -v v="${TAG#v}" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > dist/RELEASE_NOTES.md
+          grep -q '[^[:space:]]' dist/RELEASE_NOTES.md || { echo "::error::CHANGELOG.md has no section for $TAG"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: steps.ver.outputs.skip != 'true'
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: needs.build.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - name: Create tag and GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/MiniLauncher-* \
+            --target "$GITHUB_SHA" \
+            --title "Mini Launcher $TAG" \
+            --notes-file dist/RELEASE_NOTES.md

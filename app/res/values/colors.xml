@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Usage bar fill. Transparent means the theme text colour. -->
+    <color name="bar_fill">#00000000</color>
+</resources>
