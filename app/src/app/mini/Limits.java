@@ -223,6 +223,17 @@ final class Limits {
         Prefs.p.edit().putLong(P_USED + pkg, next).apply();
     }
 
+    static synchronized void ensureDailyReached(Context c, Rule r) {
+        ensureLoaded(c);
+        if (r == null || r.dailyMin <= 0) return;
+        long target = r.dailyMin * 60_000L;
+        long prev = localUsed.containsKey(r.pkg) ? localUsed.get(r.pkg) : Prefs.p.getLong(P_USED + r.pkg, 0L);
+        if (prev < target) {
+            localUsed.put(r.pkg, target);
+            Prefs.p.edit().putLong(P_USED + r.pkg, target).apply();
+        }
+    }
+
     /** Today's used ms: max of local tracked time and UsageStatsManager (when granted). */
     static synchronized long usedTodayMs(Context c, String pkg) {
         ensureLoaded(c);

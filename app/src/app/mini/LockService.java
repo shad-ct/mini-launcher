@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -27,9 +28,10 @@ public class LockService extends AccessibilityService {
     private static final String P_HUD_X = "lim_hud_x", P_HUD_Y = "lim_hud_y";
     private final Handler h = new Handler(Looper.getMainLooper());
     private Runnable kick, hudTick, pendingGate;
-    private String curPkg, hudPkg, expectPkg;
-    private long expectUntil, pendingGateUntil;
-    private boolean scrOn;
+    private String curPkg, hudPkg, expectPkg, kickPkg;
+    private long expectUntil, pendingGateUntil, kickStartElapsed, kickDurMs;
+    private boolean scrOn, kickIsDaily;
+    private int kickDailyMin;
     private TextView hudView;
     private WindowManager.LayoutParams hudLp;
 
@@ -228,6 +230,11 @@ public class LockService extends AccessibilityService {
 
     private void cancelKick() {
         if (kick != null) { h.removeCallbacks(kick); kick = null; }
+        kickPkg = null;
+        kickStartElapsed = 0;
+        kickDurMs = 0;
+        kickIsDaily = false;
+        kickDailyMin = 0;
     }
 
     static void scheduleFor(String pkg) {
@@ -248,6 +255,11 @@ public class LockService extends AccessibilityService {
     }
 
     private void expire(String pkg) {
+        boolean sameKick = pkg.equals(kickPkg);
+        boolean wasDaily = sameKick && kickIsDaily;
+        int targetDailyMin = sameKick ? kickDailyMin : 0;
+        long durMs = sameKick ? kickDurMs : 0L;
+        long elapsedKick = sameKick && kickStartElapsed > 0 ? Math.max(0L, SystemClock.elapsedRealtime() - kickStartElapsed) : 0L;
         cancelKick();
         hideHud();
         if (!pkg.equals(curPkg) && !pkg.equals(Limits.activePkg)) return;
@@ -261,7 +273,10 @@ public class LockService extends AccessibilityService {
         if (rr == null || !rr.hasEffect()) return;
         Limits.flushActive(this);
         long dailyLeft = rr.dailyMin > 0 ? rr.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg) : Long.MAX_VALUE;
-        if (rr.dailyMin > 0 && dailyLeft <= 500L) {
+        boolean dailyElapsed = rr.dailyMin > 0 && (dailyLeft <= 1000L
+                || (wasDaily && rr.dailyMin == targetDailyMin && durMs > 0 && elapsedKick + 1000L >= durMs));
+        if (dailyElapsed) {
+            Limits.ensureDailyReached(this, rr);
             Limits.clearUnlock(this, pkg);
             blockAndExit(pkg, Limits.REASON_DAILY);
         } else if (rr.sessionMin > 0) {
@@ -290,9 +305,19 @@ public class LockService extends AccessibilityService {
         cancelKick();
         Limits.Rule r = Limits.get(this, pkg);
         if (r == null || !r.hasEffect()) { hideHud(); return; }
-        long fire = remainingMs(pkg, r);
+        Limits.startActive(this, pkg);
+        long now = System.currentTimeMillis();
+        long dailyLeft = r.dailyMin > 0 ? Math.max(0, r.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg)) : Long.MAX_VALUE;
+        long elapsed = (pkg.equals(Limits.activePkg) && Limits.activeStartWall > 0) ? Math.max(0, now - Limits.activeStartWall) : 0L;
+        long sessLeft = r.sessionMin > 0 ? Math.max(0, r.sessionMin * 60_000L - elapsed) : Long.MAX_VALUE;
+        long fire = Math.min(dailyLeft, sessLeft);
         if (fire == Long.MAX_VALUE) { hideHud(); return; }
         if (fire <= 0) { expire(pkg); return; }
+        kickPkg = pkg;
+        kickStartElapsed = SystemClock.elapsedRealtime();
+        kickDurMs = fire;
+        kickIsDaily = r.dailyMin > 0 && dailyLeft <= sessLeft;
+        kickDailyMin = r.dailyMin;
         showHudIfTimed(pkg, r);
         kick = () -> {
             kick = null;
