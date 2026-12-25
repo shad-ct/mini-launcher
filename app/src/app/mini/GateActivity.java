@@ -525,6 +525,7 @@ public class GateActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        if (pkg != null && pkg.equals(showingPkg)) showingPkg = null;
         if (reason == Limits.REASON_GATE && tick != null && openBtn != null && !openBtn.isEnabled()) {
             waitPaused = true;
             stopTick();
@@ -533,6 +534,7 @@ public class GateActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (pkg != null && !isFinishing()) showingPkg = pkg;
         if (waitPaused && reason == Limits.REASON_GATE && openBtn != null && !openBtn.isEnabled()) {
             waitPaused = false;
             waitEndElapsed = SystemClock.elapsedRealtime() + waitTotalMs;

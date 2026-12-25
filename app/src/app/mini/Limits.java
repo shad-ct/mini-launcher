@@ -22,7 +22,7 @@ final class Limits {
     static final int REASON_GATE = 0, REASON_DAILY = 1, REASON_COOLDOWN = 2, REASON_SESSION = 3, REASON_HARD = 4;
 
     private static final String P_RULE = "lim:", P_DAY = "lim_day", P_USED = "lim_u:",
-            P_COOL = "lim_c:", P_GRACE = "lim_g:";
+            P_COOL = "lim_c:", P_GRACE = "lim_g:", P_SESS = "lim_s:", P_SESS_AT = "lim_sa:";
     private static final Random RNG = new Random();
 
     static final class Rule {
@@ -141,7 +141,7 @@ final class Limits {
             sysUsedAt = 0;
             android.content.SharedPreferences.Editor ed = Prefs.p.edit();
             for (String k : Prefs.p.getAll().keySet()) {
-                if (k.startsWith(P_USED)) ed.remove(k);
+                if (k.startsWith(P_USED) || k.startsWith(P_SESS) || k.startsWith(P_SESS_AT)) ed.remove(k);
             }
             ed.apply();
         }
@@ -178,9 +178,11 @@ final class Limits {
     static synchronized void save(Context c, Rule r) {
         ensureLoaded(c);
         if (isProtected(c, r.pkg)) return;
+        Rule prev = rules.get(r.pkg);
         rules.put(r.pkg, r);
         Prefs.toggle(Prefs.LIMITS, r.pkg, true);
         Prefs.put(P_RULE + r.pkg, r.pack());
+        if (prev == null || prev.sessionMin != r.sessionMin) clearSession(c, r.pkg);
         LockService.syncConfig();
     }
 
@@ -188,7 +190,8 @@ final class Limits {
         ensureLoaded(c);
         rules.remove(pkg);
         Prefs.toggle(Prefs.LIMITS, pkg, false);
-        Prefs.p.edit().remove(P_RULE + pkg).remove(P_COOL + pkg).remove(P_GRACE + pkg).remove(P_USED + pkg).apply();
+        Prefs.p.edit().remove(P_RULE + pkg).remove(P_COOL + pkg).remove(P_GRACE + pkg)
+                .remove(P_USED + pkg).remove(P_SESS + pkg).remove(P_SESS_AT + pkg).apply();
         localUsed.remove(pkg);
         if (pkg.equals(unlockOncePkg)) unlockOncePkg = null;
         if (pkg.equals(activePkg)) { activePkg = null; activeStartWall = 0; }
@@ -201,7 +204,14 @@ final class Limits {
         if (activePkg != null && activeStartWall > 0) {
             long now = System.currentTimeMillis();
             long dt = Math.max(0, now - activeStartWall);
-            if (dt > 0 && dt < 6 * 3600_000L) addUsed(c, activePkg, dt);
+            if (dt > 0 && dt < 6 * 3600_000L) {
+                addUsed(c, activePkg, dt);
+                Rule r = rules.get(activePkg);
+                if (r != null && r.sessionMin > 0) {
+                    long prev = Prefs.p.getLong(P_SESS + activePkg, 0L);
+                    Prefs.p.edit().putLong(P_SESS + activePkg, prev + dt).putLong(P_SESS_AT + activePkg, now).apply();
+                }
+            }
         }
         activePkg = null;
         activeStartWall = 0;
@@ -211,8 +221,40 @@ final class Limits {
         ensureLoaded(c);
         if (pkg.equals(activePkg) && activeStartWall > 0) return;
         flushActive(c);
+        Rule r = rules.get(pkg);
+        long now = System.currentTimeMillis();
+        if (r != null && r.sessionMin > 0) {
+            long leftAt = Prefs.p.getLong(P_SESS_AT + pkg, 0L);
+            long resetGap = Math.max(r.cooldownMin, 1) * 60_000L;
+            // Only reset the session timer after a full break (cooldown duration, or at least 1 min).
+            if (leftAt > 0 && (now < leftAt || now - leftAt >= resetGap)) {
+                clearSession(c, pkg);
+            }
+        }
         activePkg = pkg;
-        activeStartWall = System.currentTimeMillis();
+        activeStartWall = now;
+    }
+
+    static synchronized long sessionUsedMs(Context c, String pkg) {
+        ensureLoaded(c);
+        Rule r = rules.get(pkg);
+        if (r == null || r.sessionMin <= 0) return 0L;
+        long now = System.currentTimeMillis();
+        if (pkg.equals(activePkg) && activeStartWall > 0) {
+            return Prefs.p.getLong(P_SESS + pkg, 0L) + Math.max(0L, now - activeStartWall);
+        }
+        long leftAt = Prefs.p.getLong(P_SESS_AT + pkg, 0L);
+        long resetGap = Math.max(r.cooldownMin, 1) * 60_000L;
+        if (leftAt > 0 && (now < leftAt || now - leftAt >= resetGap)) {
+            clearSession(c, pkg);
+            return 0L;
+        }
+        return Prefs.p.getLong(P_SESS + pkg, 0L);
+    }
+
+    static synchronized void clearSession(Context c, String pkg) {
+        ensureLoaded(c);
+        Prefs.p.edit().remove(P_SESS + pkg).remove(P_SESS_AT + pkg).apply();
     }
 
     static synchronized void addUsed(Context c, String pkg, long ms) {
@@ -463,7 +505,7 @@ final class Limits {
                 || pkg.equals("com.vivo.fingerprintui") || pkg.equals("com.vivo.globalanimation")
                 || pkg.equals("com.vivo.video.floating") || pkg.equals("com.vivo.faceui")
                 || pkg.equals("com.vivo.nightpearl") || pkg.equals("com.vivo.minscreen")
-                || pkg.equals("com.vivo.permissionmanager")) return true;
+                || pkg.equals("com.vivo.permissionmanager") || pkg.equals("com.android.intentresolver")) return true;
         if (pkg.equals(imePkg(c))) return true;
         if (pkg.equals(c.getPackageName()) || get(c, pkg) != null) return false;
         try {

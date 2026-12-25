@@ -28,14 +28,13 @@ final class AppListView extends LinearLayout {
     final EditText q;
     final ListView lv;
     final GridView gv;
-    final LinearLayout gridWrap, gridRecBox;
+    final LinearLayout gridWrap, recBox;
     final TextView empty;
     final Index idx;
     List<App> all = new ArrayList<>();
     final List<App> shown = new ArrayList<>();
     boolean loaded, gridMode, iconOnlyCfg, cardsCfg, showIdxCfg = true;
     BaseAdapter ad, gridAd;
-    LinearLayout recentHead;
     FrameLayout.LayoutParams idxLp;
     FrameLayout flv, top;
 
@@ -86,9 +85,6 @@ final class AppListView extends LinearLayout {
         fl.addView(lv, -1, -1);
 
         gridWrap = UI.col(a);
-        gridRecBox = UI.col(a);
-        gridRecBox.setVisibility(GONE);
-        gridWrap.addView(gridRecBox, UI.lp(-1, -2));
         gv = new GridView(a);
         gv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         gv.setVerticalScrollBarEnabled(false);
@@ -123,6 +119,9 @@ final class AppListView extends LinearLayout {
         addTopButton(fl);
         addView(fl, UI.lp(-1, 0));
         ((LinearLayout.LayoutParams) fl.getLayoutParams()).weight = 1;
+        recBox = UI.col(a);
+        recBox.setVisibility(GONE);
+        addView(recBox, UI.lp(-1, -2));
         ins();
         place();
     }
@@ -246,23 +245,22 @@ final class AppListView extends LinearLayout {
         return tile;
     }
 
-    LinearLayout recentView(List<App> r) {
-        if (r.isEmpty()) return null;
-        LinearLayout h = new LinearLayout(a);
-        h.setOrientation(VERTICAL);
-        TextView t = UI.tv(a, S.g(S.recent_head), UI.TS_CAPTION, Pal.dim);
-        boolean lh = Prefs.b(Prefs.LEFT, false);
-        t.setPadding(UI.dp(cardsCfg ? (showIdxCfg && lh ? 54 : 20) : (showIdxCfg && lh ? 74 : 30)), UI.dp(8), UI.dp(30), UI.dp(4));
-        h.addView(t, UI.lp(-1, -2));
-        for (App x : r) {
-            Row row = newRow();
-            bind(row, x);
-            Tap tp = new Tap(a, x);
-            row.setOnClickListener(tp);
-            row.setOnLongClickListener(tp);
-            h.addView(row, UI.lp(-1, -2));
-        }
-        return h;
+    View recentTextTile(App x) {
+        TextView t = UI.tv(a, x.label, UI.TS_CAPTION, x.dim ? Pal.dim : Pal.fg);
+        t.setSingleLine();
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(UI.dp(44));
+        t.setPadding(UI.dp(6), UI.dp(8), UI.dp(6), UI.dp(8));
+        if (cardsCfg) t.setBackground(UI.box(Pal.surf & 0xD9FFFFFF, Pal.track, 1, 12));
+        else UI.dimPress(t);
+        if (cardsCfg) UI.tap(t, t, 0.65f, 0.96f);
+        t.setTag(x);
+        Tap tp = new Tap(a, x);
+        t.setOnClickListener(tp);
+        t.setOnLongClickListener(tp);
+        A11y.actions(a, t);
+        return t;
     }
 
     final class Row extends TextView {
@@ -322,13 +320,17 @@ final class AppListView extends LinearLayout {
         showIdxCfg = Prefs.b(Prefs.SHOW_IDX, true);
         int cols = Math.max(3, Math.min(6, Prefs.i(Prefs.DRAWER_COLS, 4)));
         removeView(q);
+        removeView(recBox);
         LinearLayout.LayoutParams qp = UI.lp(-1, -2);
+        LinearLayout.LayoutParams rp = UI.lp(-1, -2);
         if (bot) {
             qp.setMargins(UI.dp(24), UI.dp(8), UI.dp(24), UI.dp(16));
+            addView(recBox, rp);
             addView(q, qp);
         } else {
             qp.setMargins(UI.dp(24), UI.dp(24), UI.dp(24), UI.dp(16));
             addView(q, 0, qp);
+            addView(recBox, rp);
         }
         lv.setStackFromBottom(bot);
         lv.setPadding(0, UI.dp(cardsCfg ? 4 : 0), 0, UI.dp(58));
@@ -340,7 +342,7 @@ final class AppListView extends LinearLayout {
         int pStart = UI.dp(showIdxCfg && lh ? 42 : 16);
         int pEnd = UI.dp(showIdxCfg && !lh ? 42 : 16);
         gv.setPadding(pStart, UI.dp(6), pEnd, UI.dp(58));
-        gridRecBox.setPadding(pStart, 0, pEnd, 0);
+        recBox.setPadding(UI.dp(24), 0, UI.dp(24), UI.dp(bot ? 2 : 14));
         idxLp.gravity = lh ? Gravity.START : Gravity.END;
         idxLp.setMargins(lh ? UI.dp(10) : 0, UI.dp(67), lh ? 0 : UI.dp(10), 0);
         idx.left = lh;
@@ -407,7 +409,7 @@ final class AppListView extends LinearLayout {
     void onOpen() {
         if (!loaded) reload();
         a.home.hideHint();
-        if (Prefs.b(Prefs.RECENT, false) || recentHead != null) filter();
+        if (Prefs.b(Prefs.RECENT, false) || recBox.getChildCount() > 0) filter();
         Apps.loadUsage(a, () -> { if (!gridMode) ad.notifyDataSetChanged(); });
     }
 
@@ -415,9 +417,8 @@ final class AppListView extends LinearLayout {
         loaded = false;
         all = new ArrayList<>();
         shown.clear();
-        if (recentHead != null) { lv.removeHeaderView(recentHead); recentHead = null; }
-        gridRecBox.removeAllViews();
-        gridRecBox.setVisibility(GONE);
+        recBox.removeAllViews();
+        recBox.setVisibility(GONE);
         ad.notifyDataSetChanged();
         gridAd.notifyDataSetChanged();
     }
@@ -451,38 +452,33 @@ final class AppListView extends LinearLayout {
             if (showRec && recKeys.contains(x.key)) continue;
             if (x.rank(t) == r) shown.add(x);
         }
-        if (recentHead != null) { lv.removeHeaderView(recentHead); recentHead = null; }
-        gridRecBox.removeAllViews();
-        gridRecBox.setVisibility(GONE);
+        recBox.removeAllViews();
+        recBox.setVisibility(GONE);
         boolean hasRec = false;
         if (showRec && !rec.isEmpty()) {
             hasRec = true;
-            if (gridMode) {
-                TextView rh = UI.tv(a, S.g(S.recent_head), UI.TS_CAPTION, Pal.dim);
-                rh.setPadding(UI.dp(8), UI.dp(6), UI.dp(8), UI.dp(4));
-                gridRecBox.addView(rh);
-                LinearLayout row = UI.row(a);
-                for (int i = 0; i < rec.size(); i++) {
-                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, -2, 1);
-                    if (cardsCfg && i > 0) rlp.setMarginStart(UI.dp(6));
-                    row.addView(bindTile(null, rec.get(i)), rlp);
-                }
-                for (int k = rec.size(); k < 4; k++) {
-                    LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, 1, 1);
-                    if (cardsCfg && k > 0) elp.setMarginStart(UI.dp(6));
-                    row.addView(new View(a), elp);
-                }
-                gridRecBox.addView(row, UI.lp(-1, -2));
-                View div = new View(a);
-                div.setBackgroundColor(Pal.field);
-                LinearLayout.LayoutParams dp = UI.lp(-1, UI.dp(1));
-                dp.setMargins(UI.dp(8), UI.dp(8), UI.dp(8), UI.dp(6));
-                gridRecBox.addView(div, dp);
-                gridRecBox.setVisibility(VISIBLE);
-            } else {
-                recentHead = recentView(rec);
-                if (recentHead != null) { lv.setAdapter(null); lv.addHeaderView(recentHead, null, false); lv.setAdapter(ad); }
+            View div = new View(a);
+            div.setBackgroundColor(Pal.field);
+            LinearLayout.LayoutParams dp = UI.lp(-1, UI.dp(1));
+            dp.setMargins(0, UI.dp(4), 0, UI.dp(4));
+            recBox.addView(div, dp);
+            TextView rh = UI.tv(a, S.g(S.recent_head), UI.TS_CAPTION, Pal.dim);
+            rh.setPadding(UI.dp(4), UI.dp(2), UI.dp(4), UI.dp(4));
+            recBox.addView(rh);
+            boolean useTiles = gridMode || iconOnlyCfg || Prefs.b(Prefs.ICONS, false);
+            LinearLayout row = UI.row(a);
+            for (int i = 0; i < rec.size(); i++) {
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, -2, 1);
+                if (cardsCfg && i > 0) rlp.setMarginStart(UI.dp(6));
+                row.addView(useTiles ? bindTile(null, rec.get(i)) : recentTextTile(rec.get(i)), rlp);
             }
+            for (int k = rec.size(); k < 4; k++) {
+                LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, 1, 1);
+                if (cardsCfg && k > 0) elp.setMarginStart(UI.dp(6));
+                row.addView(new View(a), elp);
+            }
+            recBox.addView(row, UI.lp(-1, -2));
+            recBox.setVisibility(VISIBLE);
         }
         if (gridMode) gridAd.notifyDataSetChanged();
         else ad.notifyDataSetChanged();

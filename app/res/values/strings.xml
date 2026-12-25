@@ -210,7 +210,7 @@
     <string name="not_now">Later</string>
     <string name="dont_ask">Don\'t ask again</string>
     <string name="set_recent">Recent apps first</string>
-    <string name="set_recent_d">Show the 4 apps you opened last above the list.</string>
+    <string name="set_recent_d">Show the 4 apps you opened last at the bottom.</string>
     <string name="recent_head">Recent</string>
     <string name="set_haptic">Haptics</string>
     <string name="set_haptic_d">A light tap on taps, toggles and swipes.</string>

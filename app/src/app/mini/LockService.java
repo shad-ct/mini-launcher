@@ -277,9 +277,11 @@ public class LockService extends AccessibilityService {
                 || (wasDaily && rr.dailyMin == targetDailyMin && durMs > 0 && elapsedKick + 1000L >= durMs));
         if (dailyElapsed) {
             Limits.ensureDailyReached(this, rr);
+            Limits.clearSession(this, pkg);
             Limits.clearUnlock(this, pkg);
             blockAndExit(pkg, Limits.REASON_DAILY);
         } else if (rr.sessionMin > 0) {
+            Limits.clearSession(this, pkg);
             Limits.clearUnlock(this, pkg);
             if (rr.cooldownMin > 0) {
                 Limits.setCooldown(this, rr);
@@ -294,10 +296,8 @@ public class LockService extends AccessibilityService {
     }
 
     private long remainingMs(String pkg, Limits.Rule r) {
-        long now = System.currentTimeMillis();
         long dailyLeft = r.dailyMin > 0 ? Math.max(0, r.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg)) : Long.MAX_VALUE;
-        long elapsed = (pkg.equals(Limits.activePkg) && Limits.activeStartWall > 0) ? Math.max(0, now - Limits.activeStartWall) : 0L;
-        long sessLeft = r.sessionMin > 0 ? Math.max(0, r.sessionMin * 60_000L - elapsed) : Long.MAX_VALUE;
+        long sessLeft = r.sessionMin > 0 ? Math.max(0, r.sessionMin * 60_000L - Limits.sessionUsedMs(this, pkg)) : Long.MAX_VALUE;
         return Math.min(dailyLeft, sessLeft);
     }
 
@@ -306,10 +306,8 @@ public class LockService extends AccessibilityService {
         Limits.Rule r = Limits.get(this, pkg);
         if (r == null || !r.hasEffect()) { hideHud(); return; }
         Limits.startActive(this, pkg);
-        long now = System.currentTimeMillis();
         long dailyLeft = r.dailyMin > 0 ? Math.max(0, r.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg)) : Long.MAX_VALUE;
-        long elapsed = (pkg.equals(Limits.activePkg) && Limits.activeStartWall > 0) ? Math.max(0, now - Limits.activeStartWall) : 0L;
-        long sessLeft = r.sessionMin > 0 ? Math.max(0, r.sessionMin * 60_000L - elapsed) : Long.MAX_VALUE;
+        long sessLeft = r.sessionMin > 0 ? Math.max(0, r.sessionMin * 60_000L - Limits.sessionUsedMs(this, pkg)) : Long.MAX_VALUE;
         long fire = Math.min(dailyLeft, sessLeft);
         if (fire == Long.MAX_VALUE) { hideHud(); return; }
         if (fire <= 0) { expire(pkg); return; }
