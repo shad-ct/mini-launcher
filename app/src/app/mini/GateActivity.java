@@ -29,7 +29,7 @@ import java.util.Random;
 /** Full-screen calm gate/blocker overlay for app limits (wait timer, math puzzle, cooldown, daily/hard block). */
 public class GateActivity extends Activity {
     static final String EX_PKG = "pkg", EX_LABEL = "lbl", EX_REASON = "rsn",
-            EX_CN = "cn", EX_USER = "usr", EX_KEY = "key";
+            EX_CN = "cn", EX_USER = "usr", EX_KEY = "key", EX_HOME = "home";
     static volatile String showingPkg;
 
     private static final Random RNG = new Random();
@@ -39,6 +39,7 @@ public class GateActivity extends Activity {
     private ComponentName cn;
     private UserHandle user;
     private int reason;
+    private boolean wentHome;
     private Limits.Rule rule;
     private Runnable tick;
     private boolean waitPaused;
@@ -50,11 +51,12 @@ public class GateActivity extends Activity {
     private boolean backHooked;
 
     static Intent intent(Context c, String pkg, String label, int reason,
-            ComponentName cn, UserHandle user, String appKey) {
+            ComponentName cn, UserHandle user, String appKey, boolean wentHome) {
         Intent i = new Intent(c, GateActivity.class)
                 .putExtra(EX_PKG, pkg)
                 .putExtra(EX_LABEL, label == null ? pkg : label)
                 .putExtra(EX_REASON, reason)
+                .putExtra(EX_HOME, wentHome)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP
                         | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
@@ -136,6 +138,7 @@ public class GateActivity extends Activity {
         cn = i.getParcelableExtra(EX_CN);
         user = i.getParcelableExtra(EX_USER);
         appKey = i.getStringExtra(EX_KEY);
+        wentHome = i.getBooleanExtra(EX_HOME, false);
         rule = Limits.get(this, pkg);
         showingPkg = pkg;
         if (rule == null || !rule.hasEffect()) { unlockAndOpen(); return; }
@@ -493,9 +496,11 @@ public class GateActivity extends Activity {
         showingPkg = null;
         Limits.markUnlocked(this, rule);
         Limits.startActive(this, pkg);
+        Limits.expectLaunch(pkg);
         LockService.expectLaunch(pkg);
         LockService.scheduleFor(pkg);
         if (cn != null) Limits.launchTarget(this, pkg, cn, user, appKey);
+        else if (wentHome) Limits.launchByPkg(this, pkg);
         finish();
     }
 

@@ -285,26 +285,27 @@ final class BottomSheet extends FrameLayout {
         hsv.setOverScrollMode(OVER_SCROLL_NEVER);
         LinearLayout row = UI.row(a);
         row.setGravity(Gravity.CENTER);
-        row.setPadding(UI.dp(12), 0, UI.dp(12), UI.dp(8));
+        row.setPadding(UI.dp(10), 0, UI.dp(10), UI.dp(8));
+        int gap = UI.dp(5);
+        int avail = a.getResources().getDisplayMetrics().widthPixels - Ins.l - Ins.r - UI.dp(20) - gap * Math.max(0, labels.length - 1);
+        int cardW = Math.min(UI.dp(72), Math.max(UI.dp(52), labels.length > 0 ? avail / labels.length : UI.dp(56)));
         for (int i = 0; i < labels.length; i++) {
             LinearLayout card = UI.col(a);
             card.setGravity(Gravity.CENTER);
-            card.setMinimumWidth(UI.dp(58));
-            card.setPadding(UI.dp(6), UI.dp(12), UI.dp(6), UI.dp(10));
-            card.setBackground(UI.box(Pal.field, Pal.track, 1, 14));
-            android.widget.ImageView iv = UI.icon(a, icons[i], Pal.fg, 20);
-            card.addView(iv, UI.lp(UI.dp(20), UI.dp(20)));
-            TextView lbl = UI.tv(a, labels[i], 10, Pal.dim);
+            card.setPadding(UI.dp(4), UI.dp(11), UI.dp(4), UI.dp(9));
+            card.setBackground(UI.box(Pal.field, Pal.track, 1, 12));
+            android.widget.ImageView iv = UI.icon(a, icons[i], Pal.fg, 19);
+            card.addView(iv, UI.lp(UI.dp(19), UI.dp(19)));
+            TextView lbl = UI.tv(a, labels[i], 9.5f, Pal.dim);
             lbl.setGravity(Gravity.CENTER);
             lbl.setSingleLine();
             lbl.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            lbl.setPadding(0, UI.dp(6), 0, 0);
+            lbl.setPadding(0, UI.dp(5), 0, 0);
             card.addView(lbl, UI.lp(-2, -2));
             UI.tap(card, card, 0.65f, 0.94f);
             UI.clk(card, s.go(acts[i]));
-            LinearLayout.LayoutParams lp = UI.lp(-2, -2);
-            lp.weight = 1;
-            if (i > 0) lp.setMarginStart(UI.dp(6));
+            LinearLayout.LayoutParams lp = UI.lp(cardW, -2);
+            if (i > 0) lp.setMarginStart(gap);
             row.addView(card, lp);
         }
         hsv.addView(row);

@@ -276,9 +276,7 @@ public class MainActivity extends Activity {
         }
         if (home != null) home.checkHome();
         if (home != null && !stack.isEmpty()) stack.get(stack.size() - 1).refresh();
-        Limits.flushActive(this);
-        Limits.unlockOncePkg = null;
-        Limits.exitingUntil = 0;
+        Limits.onHomeResumed(this);
         LockService.onHomeResumed();
     }
 

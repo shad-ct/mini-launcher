@@ -28,7 +28,7 @@ public class LockService extends AccessibilityService {
     private final Handler h = new Handler(Looper.getMainLooper());
     private Runnable kick, hudTick, pendingGate;
     private String curPkg, hudPkg, expectPkg;
-    private long expectUntil;
+    private long expectUntil, pendingGateUntil;
     private boolean scrOn;
     private TextView hudView;
     private WindowManager.LayoutParams hudLp;
@@ -78,6 +78,12 @@ public class LockService extends AccessibilityService {
 
     private void cancelPendingGate() {
         if (pendingGate != null) { h.removeCallbacks(pendingGate); pendingGate = null; }
+        pendingGateUntil = 0;
+    }
+
+    static boolean hasPendingGate() {
+        LockService s = live;
+        return s != null && s.pendingGate != null && System.currentTimeMillis() < s.pendingGateUntil;
     }
 
     static void expectLaunch(String pkg) {
@@ -85,7 +91,7 @@ public class LockService extends AccessibilityService {
         if (s == null) return;
         s.cancelPendingGate();
         s.expectPkg = pkg;
-        s.expectUntil = System.currentTimeMillis() + 1500L;
+        s.expectUntil = System.currentTimeMillis() + 3000L;
     }
 
     static void syncConfig() {
@@ -129,19 +135,23 @@ public class LockService extends AccessibilityService {
         if (pkg.equals(getPackageName())) {
             CharSequence cls = e.getClassName();
             String cn = cls == null ? "" : cls.toString();
-            if (GateActivity.class.getName().equals(cn)) { hideHud(); return; }
+            if (GateActivity.class.getName().equals(cn)) { cancelPendingGate(); hideHud(); return; }
             // Only real return to MainActivity ends a session; ignore our own TYPE_ACCESSIBILITY_OVERLAY TextView and transient views.
             if (!MainActivity.class.getName().equals(cn)) return;
-            if (expectPkg != null && System.currentTimeMillis() < expectUntil) return;
+            if ((expectPkg != null && System.currentTimeMillis() < expectUntil) || Limits.isExpectingLaunch()) return;
             expectPkg = null;
+            Limits.clearExpectLaunch(null);
             cancelKick();
             hideHud();
             Limits.flushActive(this);
             Limits.unlockOncePkg = null;
-            Limits.exitingUntil = 0;
+            if (pendingGate == null) Limits.exitingUntil = 0;
             curPkg = null;
             return;
         }
+
+        // During the brief goHome -> showGate handoff, ignore launcher/exit events so pendingGate is never cancelled.
+        if (pendingGate != null && System.currentTimeMillis() < pendingGateUntil) return;
 
         if (pkg.equals(Limits.exitingPkg)) {
             if (System.currentTimeMillis() < Limits.exitingUntil) return;
@@ -162,6 +172,7 @@ public class LockService extends AccessibilityService {
 
         cancelPendingGate();
         if (pkg.equals(expectPkg)) expectPkg = null;
+        Limits.clearExpectLaunch(pkg);
         cancelKick();
         hideHud();
         Limits.flushActive(this);
@@ -190,22 +201,26 @@ public class LockService extends AccessibilityService {
         hideHud();
         Limits.flushActive(this);
         Limits.exitingPkg = pkg;
-        Limits.exitingUntil = System.currentTimeMillis() + 900L;
+        Limits.exitingUntil = System.currentTimeMillis() + 1500L;
         curPkg = null;
         // Close the app immediately so even if GateActivity animates in slowly or is delayed, the app is gone.
         if (reason != Limits.REASON_GATE) {
-            goHome();
-            pendingGate = () -> { pendingGate = null; showGate(pkg, reason); };
-            h.postDelayed(pendingGate, 120L);
+            if (goHome()) {
+                pendingGateUntil = System.currentTimeMillis() + 500L;
+                pendingGate = () -> { pendingGate = null; pendingGateUntil = 0; showGate(pkg, reason, true); };
+                h.postDelayed(pendingGate, 150L);
+            } else {
+                showGate(pkg, reason, false);
+            }
         } else {
-            showGate(pkg, reason);
+            showGate(pkg, reason, false);
         }
     }
 
-    private void showGate(String pkg, int reason) {
+    private void showGate(String pkg, int reason, boolean wentHome) {
         hideHud();
         try {
-            startActivity(GateActivity.intent(this, pkg, Limits.appLabel(this, pkg), reason, null, null, null));
+            startActivity(GateActivity.intent(this, pkg, Limits.appLabel(this, pkg), reason, null, null, null, wentHome));
         } catch (Exception ex) {
             android.util.Log.e("MiniLauncher", "showGate failed for " + pkg, ex);
         }
@@ -225,7 +240,7 @@ public class LockService extends AccessibilityService {
     static void onHomeResumed() {
         LockService s = live;
         if (s == null) return;
-        if (s.expectPkg != null && System.currentTimeMillis() < s.expectUntil) return;
+        if ((s.expectPkg != null && System.currentTimeMillis() < s.expectUntil) || Limits.isExpectingLaunch()) return;
         s.expectPkg = null;
         s.cancelKick();
         s.hideHud();
@@ -246,7 +261,7 @@ public class LockService extends AccessibilityService {
         if (rr == null || !rr.hasEffect()) return;
         Limits.flushActive(this);
         long dailyLeft = rr.dailyMin > 0 ? rr.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg) : Long.MAX_VALUE;
-        if (rr.dailyMin > 0 && dailyLeft <= 100L) {
+        if (rr.dailyMin > 0 && dailyLeft <= 500L) {
             Limits.clearUnlock(this, pkg);
             blockAndExit(pkg, Limits.REASON_DAILY);
         } else if (rr.sessionMin > 0) {

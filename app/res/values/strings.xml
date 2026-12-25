@@ -261,7 +261,7 @@
     <string name="lim_empty">No app limits yet.</string>
     <string name="lim_paused">Paused</string>
     <string name="lim_protected">This system app cannot be blocked.</string>
-    <string name="lim_need_a11y">Enable Accessibility to block apps opened from notifications or Recents and enforce session limits.</string>
+    <string name="lim_need_a11y">Enable Accessibility for Mini Launcher to close and block apps when time is up.</string>
     <string name="lim_enabled">Limit active</string>
     <string name="lim_gate">Open challenge</string>
     <string name="lim_g_none">None</string>

@@ -110,6 +110,8 @@ final class Limits {
     static String unlockOncePkg;
     static String exitingPkg;
     static long exitingUntil;
+    static String expectPkg;
+    static long expectUntil;
     static String activePkg;
     static long activeStartWall;
 
@@ -385,6 +387,29 @@ final class Limits {
         } catch (Exception ignored) { return pkg; }
     }
 
+    static void expectLaunch(String pkg) {
+        expectPkg = pkg;
+        expectUntil = System.currentTimeMillis() + 3000L;
+    }
+
+    static boolean isExpectingLaunch() {
+        return expectPkg != null && System.currentTimeMillis() < expectUntil;
+    }
+
+    static void clearExpectLaunch(String pkg) {
+        if (pkg == null || pkg.equals(expectPkg)) {
+            expectPkg = null;
+            expectUntil = 0;
+        }
+    }
+
+    static synchronized void onHomeResumed(Context c) {
+        if (isExpectingLaunch()) return;
+        flushActive(c);
+        unlockOncePkg = null;
+        if (!LockService.hasPendingGate()) exitingUntil = 0;
+    }
+
     /** Intercepts a launch from Mini Launcher; returns true if GateActivity was shown instead. */
     static boolean intercept(MainActivity a, App x) {
         String pkg = x.cn.getPackageName();
@@ -394,12 +419,13 @@ final class Limits {
             if (r != null && r.hasEffect()) {
                 if (!isUnlocked(a, r)) markUnlocked(a, r);
                 startActive(a, pkg);
+                expectLaunch(pkg);
                 LockService.expectLaunch(pkg);
                 LockService.scheduleFor(pkg);
             }
             return false;
         }
-        Intent i = GateActivity.intent(a, pkg, x.label, ch.reason, x.cn, x.user, x.key);
+        Intent i = GateActivity.intent(a, pkg, x.label, ch.reason, x.cn, x.user, x.key, false);
         a.startActivity(i);
         return true;
     }
@@ -422,7 +448,11 @@ final class Limits {
         if (pkg.contains("permissioncontroller") || pkg.contains("packageinstaller")) return true;
         if (pkg.equals("com.vivo.upslide") || pkg.equals("com.vivo.floatingball")
                 || pkg.equals("com.vivo.smartmultiwindow") || pkg.equals("com.vivo.smartshot")
-                || pkg.equals("com.vivo.daemonService")) return true;
+                || pkg.equals("com.vivo.daemonService") || pkg.equals("com.vivo.systemuiplugin")
+                || pkg.equals("com.vivo.fingerprintui") || pkg.equals("com.vivo.globalanimation")
+                || pkg.equals("com.vivo.video.floating") || pkg.equals("com.vivo.faceui")
+                || pkg.equals("com.vivo.nightpearl") || pkg.equals("com.vivo.minscreen")
+                || pkg.equals("com.vivo.permissionmanager")) return true;
         if (pkg.equals(imePkg(c))) return true;
         if (pkg.equals(c.getPackageName()) || get(c, pkg) != null) return false;
         try {
@@ -432,6 +462,17 @@ final class Limits {
             }
         } catch (Exception ignored) { }
         return false;
+    }
+
+    /** Reopens a package by its default launch intent (used when GateActivity opens after goHome). */
+    static void launchByPkg(Context c, String pkg) {
+        try {
+            Intent i = c.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i != null) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                c.startActivity(i);
+            }
+        } catch (Exception ignored) { }
     }
 
     /** Opens the target component directly (used by GateActivity after solving a launcher-initiated gate). */
