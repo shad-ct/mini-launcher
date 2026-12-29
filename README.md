@@ -21,7 +21,9 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/media/mini-launcher-promo.gif" alt="Mini Launcher promo animation" width="100%">
+  <img src="docs/media/mini-launcher-promo.gif" alt="Mini Launcher — Swiss B&amp;W promo animation" width="100%">
+  <br>
+  <sub><a href="docs/media/mini-launcher-promo.mp4">Watch full-HD promo with music (MP4, 1280×720)</a></sub>
 </p>
 
 ### Out of the Box (Default)
