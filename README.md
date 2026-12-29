@@ -21,7 +21,23 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/hero-showcase.jpg" alt="Mini Launcher showcase — Widgets, Home Canvas, and App Drawer" width="100%">
+  <img src="docs/media/mini-launcher-promo.gif" alt="Mini Launcher promo animation" width="100%">
+</p>
+
+### Out of the Box (Default)
+
+<p align="center">
+  <img src="docs/screenshots/default-showcase.jpg" alt="Mini Launcher default setup — Widgets, Home, and App Drawer" width="100%">
+</p>
+
+| Default Home | Default App Drawer | Default Widgets |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/08-default-home.jpg" alt="Default Home" width="200"> | <img src="docs/screenshots/09-default-drawer.jpg" alt="Default App Drawer" width="200"> | <img src="docs/screenshots/10-default-widgets.jpg" alt="Default Widgets" width="200"> |
+
+### Customized Setup
+
+<p align="center">
+  <img src="docs/screenshots/hero-showcase.jpg" alt="Mini Launcher customized setup — Widgets, Home Canvas, and App Drawer" width="100%">
 </p>
 
 | Home Canvas | App Drawer | Widgets Panel | Arrange & Resize |
