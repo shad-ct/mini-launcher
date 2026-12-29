@@ -194,6 +194,8 @@ final class LimitsScreen {
         t.addView(n);
 
         String sub = r.summary();
+        long saved = Limits.savedBankMs(a, r.pkg);
+        if (saved >= 1000L && r.on) sub = sub + " • " + S.g(S.lim_saved_s, Limits.fmtDuration(saved));
         long used = Limits.usedTodayMs(a, r.pkg);
         if (used >= 1000L && r.on) sub = sub + " • " + Limits.fmtDuration(used);
         TextView s = UI.tv(a, sub, UI.TS_CAPTION, Pal.dim);

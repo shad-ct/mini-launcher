@@ -18,8 +18,10 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Optional. Locks the screen on double tap, enforces app limits via window-switch events, and shows a tiny floating countdown pill while in timed apps. */
@@ -27,12 +29,13 @@ public class LockService extends AccessibilityService {
     static LockService live;
     private static final String P_HUD_X = "lim_hud_x", P_HUD_Y = "lim_hud_y";
     private final Handler h = new Handler(Looper.getMainLooper());
-    private Runnable kick, hudTick, pendingGate;
+    private Runnable kick, hudTick, pendingGate, toastClear;
     private String curPkg, hudPkg, expectPkg, kickPkg;
     private long expectUntil, pendingGateUntil, kickStartElapsed, kickDurMs;
     private boolean scrOn, kickIsDaily;
     private int kickDailyMin;
-    private TextView hudView;
+    private TextView hudView, hudMenuTitle, hudQuitBtn, toastView;
+    private LinearLayout hudMenu;
     private WindowManager.LayoutParams hudLp;
 
     private final BroadcastReceiver scr = new BroadcastReceiver() {
@@ -70,6 +73,7 @@ public class LockService extends AccessibilityService {
         cancelKick();
         cancelPendingGate();
         hideHud();
+        hideToast();
         if (scrOn) {
             try { unregisterReceiver(scr); } catch (Exception ignored) { }
             scrOn = false;
@@ -272,7 +276,8 @@ public class LockService extends AccessibilityService {
         Limits.Rule rr = Limits.get(this, pkg);
         if (rr == null || !rr.hasEffect()) return;
         Limits.flushActive(this);
-        long dailyLeft = rr.dailyMin > 0 ? rr.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg) : Long.MAX_VALUE;
+        long dailyCap = Limits.effectiveDailyMs(this, rr);
+        long dailyLeft = rr.dailyMin > 0 ? dailyCap - Limits.usedTodayMs(this, pkg) : Long.MAX_VALUE;
         boolean dailyElapsed = rr.dailyMin > 0 && (dailyLeft <= 1000L
                 || (wasDaily && rr.dailyMin == targetDailyMin && durMs > 0 && elapsedKick + 1000L >= durMs));
         if (dailyElapsed) {
@@ -280,7 +285,7 @@ public class LockService extends AccessibilityService {
             Limits.clearSession(this, pkg);
             Limits.clearUnlock(this, pkg);
             blockAndExit(pkg, Limits.REASON_DAILY);
-        } else if (rr.sessionMin > 0) {
+        } else if (rr.sessionMin > 0 || Limits.sessionBudgetMs(this, pkg) > 0) {
             Limits.clearSession(this, pkg);
             Limits.clearUnlock(this, pkg);
             if (rr.cooldownMin > 0) {
@@ -296,9 +301,7 @@ public class LockService extends AccessibilityService {
     }
 
     private long remainingMs(String pkg, Limits.Rule r) {
-        long dailyLeft = r.dailyMin > 0 ? Math.max(0, r.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg)) : Long.MAX_VALUE;
-        long sessLeft = r.sessionMin > 0 ? Math.max(0, r.sessionMin * 60_000L - Limits.sessionUsedMs(this, pkg)) : Long.MAX_VALUE;
-        return Math.min(dailyLeft, sessLeft);
+        return Limits.remainingMs(this, pkg);
     }
 
     private void schedule(String pkg) {
@@ -306,8 +309,9 @@ public class LockService extends AccessibilityService {
         Limits.Rule r = Limits.get(this, pkg);
         if (r == null || !r.hasEffect()) { hideHud(); return; }
         Limits.startActive(this, pkg);
-        long dailyLeft = r.dailyMin > 0 ? Math.max(0, r.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg)) : Long.MAX_VALUE;
-        long sessLeft = r.sessionMin > 0 ? Math.max(0, r.sessionMin * 60_000L - Limits.sessionUsedMs(this, pkg)) : Long.MAX_VALUE;
+        long dailyLeft = r.dailyMin > 0 ? Math.max(0, Limits.effectiveDailyMs(this, r) - Limits.usedTodayMs(this, pkg)) : Long.MAX_VALUE;
+        long budget = Limits.sessionBudgetMs(this, pkg);
+        long sessLeft = budget > 0 ? Math.max(0, budget - Limits.sessionUsedMs(this, pkg)) : Long.MAX_VALUE;
         long fire = Math.min(dailyLeft, sessLeft);
         if (fire == Long.MAX_VALUE) { hideHud(); return; }
         if (fire <= 0) { expire(pkg); return; }
@@ -324,9 +328,12 @@ public class LockService extends AccessibilityService {
         h.postDelayed(kick, Math.max(100L, fire));
     }
 
-    /** Shows a tiny draggable countdown pill via TYPE_ACCESSIBILITY_OVERLAY (zero extra permissions). */
+    /** Shows a tiny draggable & tappable countdown pill via TYPE_ACCESSIBILITY_OVERLAY (zero extra permissions). */
     private void showHudIfTimed(String pkg, Limits.Rule r) {
-        if (Build.VERSION.SDK_INT < 22 || (r.sessionMin <= 0 && r.dailyMin <= 0)) { hideHud(); return; }
+        if (Build.VERSION.SDK_INT < 22 || (r.sessionMin <= 0 && r.dailyMin <= 0 && Limits.sessionBudgetMs(this, pkg) <= 0)) {
+            hideHud();
+            return;
+        }
         if (pkg.equals(GateActivity.showingPkg)) { hideHud(); return; }
         if (hudView != null && pkg.equals(hudPkg)) return;
         hideHud();
@@ -351,6 +358,7 @@ public class LockService extends AccessibilityService {
         int defY = UI.dp(48);
         int savedX = Prefs.i(P_HUD_X, defX);
         int savedY = Prefs.i(P_HUD_Y, defY);
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -366,21 +374,35 @@ public class LockService extends AccessibilityService {
         tv.setOnTouchListener(new View.OnTouchListener() {
             float rx0, ry0;
             int ox, oy;
+            boolean moved;
             @Override public boolean onTouch(View v, MotionEvent ev) {
                 switch (ev.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         rx0 = ev.getRawX(); ry0 = ev.getRawY();
                         ox = lp.x; oy = lp.y;
+                        moved = false;
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        lp.x = Math.max(0, Math.min(Math.max(0, sw - v.getWidth()), ox + Math.round(ev.getRawX() - rx0)));
-                        lp.y = Math.max(UI.dp(16), Math.min(Math.max(UI.dp(16), sh - v.getHeight()), oy + Math.round(ev.getRawY() - ry0)));
-                        try { wm.updateViewLayout(v, lp); } catch (Exception ignored) { }
+                        float dx = ev.getRawX() - rx0, dy = ev.getRawY() - ry0;
+                        if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                            moved = true;
+                            hideHudMenu();
+                        }
+                        if (moved) {
+                            lp.x = Math.max(0, Math.min(Math.max(0, sw - v.getWidth()), ox + Math.round(dx)));
+                            lp.y = Math.max(UI.dp(16), Math.min(Math.max(UI.dp(16), sh - v.getHeight()), oy + Math.round(dy)));
+                            try { wm.updateViewLayout(v, lp); } catch (Exception ignored) { }
+                        }
                         return true;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        Prefs.put(P_HUD_X, lp.x);
-                        Prefs.put(P_HUD_Y, lp.y);
+                        if (moved) {
+                            Prefs.put(P_HUD_X, lp.x);
+                            Prefs.put(P_HUD_Y, lp.y);
+                        } else if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                            UI.tick(v);
+                            toggleHudMenu(pkg);
+                        }
                         return true;
                 }
                 return false;
@@ -406,13 +428,187 @@ public class LockService extends AccessibilityService {
                 if (left <= 0) { expire(pkg); return; }
                 hudView.setText(Limits.fmtDuration(left));
                 hudView.setTextColor(left <= 30_000L ? 0xFFFF6E6E : Pal.fg);
+                updateHudMenuText(pkg, rr, left);
                 h.postDelayed(this, 1000L);
             }
         };
         h.postDelayed(hudTick, 1000L);
     }
 
+    private void updateHudMenuText(String pkg, Limits.Rule r, long left) {
+        if (hudMenu == null || hudMenuTitle == null || hudQuitBtn == null) return;
+        String dur = Limits.fmtDuration(left);
+        hudMenuTitle.setText(S.g(S.lim_pill_left, dur));
+        if (r != null && r.sessionMin > 0 && left > 0) {
+            hudQuitBtn.setText(S.g(S.lim_quit_now, dur));
+        } else if (left > 0) {
+            hudQuitBtn.setText(S.g(S.lim_quit_now_left, dur));
+        } else {
+            hudQuitBtn.setText(S.g(S.lim_quit_now_plain));
+        }
+    }
+
+    private void toggleHudMenu(String pkg) {
+        if (hudMenu != null) { hideHudMenu(); return; }
+        Limits.Rule r = Limits.get(this, pkg);
+        if (r == null || hudLp == null || hudView == null) return;
+        final WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (wm == null) return;
+
+        Pal.load(this);
+        UI.init(this);
+        long left = remainingMs(pkg, r);
+        if (left == Long.MAX_VALUE) left = 0L;
+
+        LinearLayout card = UI.col(this);
+        card.setBackground(UI.box(Pal.surf, Pal.track, 1, 14));
+        card.setPadding(UI.dp(14), UI.dp(12), UI.dp(14), UI.dp(10));
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        TextView title = UI.tv(this, "", UI.TS_CAPTION, Pal.dim);
+        title.setTypeface(UI.tf, Typeface.BOLD);
+        title.setFontFeatureSettings("tnum");
+        title.setPadding(0, 0, 0, UI.dp(8));
+        card.addView(title);
+
+        TextView quit = UI.btn(this, "", true);
+        quit.setFontFeatureSettings("tnum");
+        quit.setMinWidth(UI.dp(168));
+        UI.clk(quit, () -> quitEarly(pkg));
+        card.addView(quit, UI.lp(-1, -2));
+
+        TextView keep = UI.btn(this, S.g(S.lim_keep_using), false);
+        UI.clk(keep, this::hideHudMenu);
+        LinearLayout.LayoutParams kp = UI.lp(-1, -2);
+        kp.topMargin = UI.dp(4);
+        card.addView(keep, kp);
+
+        card.setOnTouchListener((v, ev) -> {
+            if (ev.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
+                hideHudMenu();
+                return true;
+            }
+            return false;
+        });
+
+        hudMenu = card;
+        hudMenuTitle = title;
+        hudQuitBtn = quit;
+        updateHudMenuText(pkg, r, left);
+
+        card.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int cw = card.getMeasuredWidth();
+        int ch = card.getMeasuredHeight();
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        int px = hudLp.x, py = hudLp.y;
+        int pw = Math.max(hudView.getWidth(), UI.dp(56));
+        int ph = Math.max(hudView.getHeight(), UI.dp(28));
+
+        WindowManager.LayoutParams mlp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        mlp.gravity = Gravity.TOP | Gravity.LEFT;
+        mlp.x = Math.max(UI.dp(10), Math.min(Math.max(UI.dp(10), sw - cw - UI.dp(10)), px + pw - cw));
+        int below = py + ph + UI.dp(8);
+        mlp.y = (below + ch < sh - UI.dp(24)) ? below : Math.max(UI.dp(24), py - ch - UI.dp(8));
+
+        try { wm.addView(card, mlp); }
+        catch (Throwable ignored) {
+            hudMenu = null;
+            hudMenuTitle = null;
+            hudQuitBtn = null;
+        }
+    }
+
+    private void hideHudMenu() {
+        if (hudMenu != null) {
+            try {
+                WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                if (wm != null) wm.removeView(hudMenu);
+            } catch (Throwable ignored) { }
+            hudMenu = null;
+            hudMenuTitle = null;
+            hudQuitBtn = null;
+        }
+    }
+
+    private void quitEarly(String pkg) {
+        cancelKick();
+        cancelPendingGate();
+        hideHud();
+        Limits.Rule r = Limits.get(this, pkg);
+        long saved = Limits.quitAndBank(this, pkg);
+        Limits.exitingPkg = pkg;
+        Limits.exitingUntil = System.currentTimeMillis() + 1500L;
+        curPkg = null;
+
+        String msg;
+        if (r != null && r.sessionMin > 0 && saved > 0) {
+            msg = S.g(S.lim_quit_saved, Limits.fmtDuration(saved), Math.max(r.cooldownMin, 1));
+        } else if (saved > 0) {
+            msg = S.g(S.lim_quit_left, Limits.fmtDuration(saved));
+        } else {
+            msg = S.g(S.lim_quit_done);
+        }
+
+        if (!goHome()) {
+            try {
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) { }
+        }
+        showToast(msg);
+    }
+
+    private void showToast(CharSequence msg) {
+        hideToast();
+        if (Build.VERSION.SDK_INT < 22) return;
+        final WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (wm == null) return;
+        TextView tv = new TextView(this);
+        tv.setTypeface(UI.tf, Typeface.BOLD);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextColor(Pal.fg);
+        tv.setText(msg);
+        tv.setPadding(UI.dp(16), UI.dp(10), UI.dp(16), UI.dp(10));
+        tv.setBackground(UI.box(Pal.surf, Pal.track, 1, 20));
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.y = UI.dp(64);
+        try {
+            wm.addView(tv, lp);
+            toastView = tv;
+            toastClear = this::hideToast;
+            h.postDelayed(toastClear, 2600L);
+        } catch (Throwable ignored) { }
+    }
+
+    private void hideToast() {
+        if (toastClear != null) { h.removeCallbacks(toastClear); toastClear = null; }
+        if (toastView != null) {
+            try {
+                WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                if (wm != null) wm.removeView(toastView);
+            } catch (Throwable ignored) { }
+            toastView = null;
+        }
+    }
+
     private void hideHud() {
+        hideHudMenu();
         if (hudTick != null) { h.removeCallbacks(hudTick); hudTick = null; }
         if (hudView != null) {
             try {

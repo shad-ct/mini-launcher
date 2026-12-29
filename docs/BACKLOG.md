@@ -36,6 +36,8 @@ This document tracks all requested features, completed work, open backlog items,
 | Merge `Fonts` & `Font` in Settings | Done | `Font size` moved into `FontScreen`; `Status bar` moved into `Settings → Home`; separate `Font` group removed |
 | Home apps multi-add + Text / Icons-only / Icons+text | Done | Moved `Home apps` multi-select picker into `Settings → Home`; added `Home apps style` (5 icons/row wrap in Icons-only) |
 | Split Clock/Date & Battery + visual style pickers | Done | 11 independent movable/resizable Home entities; 4 Clock styles, 5 Battery styles (incl. Ring gauge), 5 Progress bar styles (incl. Percent cards) (+0 APK bytes) |
+| **Bonus +3m time via mini chess puzzle** (`maximum-feature`) | Done (QA pending) | Verified 12 Mate-in-2/3 puzzles (12/12 JVM pass), pure-Java engine, vector board, retry + progressive hint; `+12 KB` total APK delta incl. time bank; see [MAXIMUM_FEATURE_LOG.md](MAXIMUM_FEATURE_LOG.md) |
+| **Quit anytime + bank unused time** (`maximum-feature`) | Done (QA pending) | Tappable floating countdown pill (`Quit now • +MM:SS`), deferred rollover bank with anti-exploit guards (6/6 state checks pass), saved-time badge in `Screen time`; see [MAXIMUM_FEATURE_LOG.md](MAXIMUM_FEATURE_LOG.md) |
 
 ---
 

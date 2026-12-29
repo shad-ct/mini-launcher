@@ -41,10 +41,12 @@ Requirements: JDK 17+, Android SDK with `platforms/android-36`, numeric `build-t
 | `AppListView.java` | Searchable List or Grid (`3–6` cols) app drawer, icons-only mode, rounded app cards, A–Z index strip, usage badges, deduplicated `Recent` apps |
 | `WidgetsPage.java` | Title-less free-form native `AppWidgetHost` canvas with smart snap guides on move & resize, configure, remove |
 | `WidgetPickerScreen.java` | Searchable picker of installed Android `AppWidgetProviderInfo`s (including work profile) |
-| `Limits.java` | Per-package app limits, gate rules, cooldowns, grace windows, today's tracked usage (`UsageStatsManager` + local delta), protected system apps |
-| `GateActivity.java` | Isolated focus-gate overlay (`Wait` timer, `Math` puzzle, `Block`, `Daily limit`, `Cooldown`, `Session expired`) |
-| `LimitsScreen.java` | `Screen time` tab content: Today usage summary card, Accessibility/Usage banners, limited app cards, rule editor `BottomSheet` |
-| `LockService.java` | Optional `AccessibilityService`: double-tap lock, system-wide app limit enforcement (`eventTypes = 0` when no limits active, `canRetrieveWindowContent=false`), draggable `TYPE_ACCESSIBILITY_OVERLAY` countdown pill |
+| `Limits.java` | Per-package app limits, gate rules, cooldowns, grace windows, today's tracked usage, **time bank rollover (`lim_bk`, `lim_qa`, `lim_sb`)**, and **chess bonus time (`lim_de`, `grantBonus`)** |
+| `GateActivity.java` | Isolated focus-gate overlay (`Wait` timer, `Math` puzzle, `Block`, `Daily limit`, `Cooldown`, `Session expired`, and **interactive mini chess bonus screen**) |
+| `ChessPuzzle.java` | Pure-Java chess rules engine (legal moves, check/checkmate) and 12 verified Mate-in-2 / Mate-in-3 puzzles (`maximum-feature` branch) |
+| `ChessBoardView.java` | Theme-aware vector `Canvas` chessboard with geometric Staunton-style piece silhouettes, legal move markers, check/error/hint highlights (`maximum-feature` branch) |
+| `LimitsScreen.java` | `Screen time` tab content: Today usage summary card, Accessibility/Usage banners, limited app cards (incl. saved time bank), rule editor `BottomSheet` |
+| `LockService.java` | Optional `AccessibilityService`: double-tap lock, system-wide app limit enforcement (`eventTypes = 0` when no limits active, `canRetrieveWindowContent=false`), draggable & tappable `TYPE_ACCESSIBILITY_OVERLAY` countdown pill with **`Quit now`** early-exit banking menu + confirmation toast |
 | `Snap.java` | Shared smart alignment guide math, haptic tick feedback, and hairline `Guides` overlay for Home & Widgets |
 | `SettingsScreen.java` | Two-tab settings (`Launcher` & `Screen time`), no back icon; swipe right or system Back exits |
 | `ThemeScreen.java` | 3 themes: OLED Black (`0`), White (`1`), Dracula (`2`) |

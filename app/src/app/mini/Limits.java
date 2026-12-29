@@ -20,9 +20,12 @@ final class Limits {
     static final int GATE_NONE = 0, GATE_WAIT = 1, GATE_MATH = 2, GATE_HARD = 3, GATE_RANDOM = 4;
     static final int UNLOCK_ONCE = 0, UNLOCK_GRACE = 1;
     static final int REASON_GATE = 0, REASON_DAILY = 1, REASON_COOLDOWN = 2, REASON_SESSION = 3, REASON_HARD = 4;
+    static final int BONUS_MIN = 3;
+    static final long MAX_BANK_MS = 60 * 60_000L;
 
     private static final String P_RULE = "lim:", P_DAY = "lim_day", P_USED = "lim_u:",
-            P_COOL = "lim_c:", P_GRACE = "lim_g:", P_SESS = "lim_s:", P_SESS_AT = "lim_sa:";
+            P_COOL = "lim_c:", P_GRACE = "lim_g:", P_SESS = "lim_s:", P_SESS_AT = "lim_sa:",
+            P_SESS_BUDGET = "lim_sb:", P_BANK = "lim_bk:", P_QUIT_AT = "lim_qa:", P_DAILY_EXT = "lim_de:";
     private static final Random RNG = new Random();
 
     static final class Rule {
@@ -141,7 +144,9 @@ final class Limits {
             sysUsedAt = 0;
             android.content.SharedPreferences.Editor ed = Prefs.p.edit();
             for (String k : Prefs.p.getAll().keySet()) {
-                if (k.startsWith(P_USED) || k.startsWith(P_SESS) || k.startsWith(P_SESS_AT)) ed.remove(k);
+                if (k.startsWith(P_USED) || k.startsWith(P_SESS) || k.startsWith(P_SESS_AT)
+                        || k.startsWith(P_SESS_BUDGET) || k.startsWith(P_BANK)
+                        || k.startsWith(P_QUIT_AT) || k.startsWith(P_DAILY_EXT)) ed.remove(k);
             }
             ed.apply();
         }
@@ -182,7 +187,13 @@ final class Limits {
         rules.put(r.pkg, r);
         Prefs.toggle(Prefs.LIMITS, r.pkg, true);
         Prefs.put(P_RULE + r.pkg, r.pack());
-        if (prev == null || prev.sessionMin != r.sessionMin) clearSession(c, r.pkg);
+        if (prev == null || prev.sessionMin != r.sessionMin) {
+            clearSession(c, r.pkg);
+            Prefs.p.edit().remove(P_BANK + r.pkg).apply();
+        }
+        if (prev != null && prev.dailyMin != r.dailyMin) {
+            Prefs.p.edit().remove(P_DAILY_EXT + r.pkg).apply();
+        }
         LockService.syncConfig();
     }
 
@@ -191,7 +202,9 @@ final class Limits {
         rules.remove(pkg);
         Prefs.toggle(Prefs.LIMITS, pkg, false);
         Prefs.p.edit().remove(P_RULE + pkg).remove(P_COOL + pkg).remove(P_GRACE + pkg)
-                .remove(P_USED + pkg).remove(P_SESS + pkg).remove(P_SESS_AT + pkg).apply();
+                .remove(P_USED + pkg).remove(P_SESS + pkg).remove(P_SESS_AT + pkg)
+                .remove(P_SESS_BUDGET + pkg).remove(P_BANK + pkg)
+                .remove(P_QUIT_AT + pkg).remove(P_DAILY_EXT + pkg).apply();
         localUsed.remove(pkg);
         if (pkg.equals(unlockOncePkg)) unlockOncePkg = null;
         if (pkg.equals(activePkg)) { activePkg = null; activeStartWall = 0; }
@@ -207,7 +220,7 @@ final class Limits {
             if (dt > 0 && dt < 6 * 3600_000L) {
                 addUsed(c, activePkg, dt);
                 Rule r = rules.get(activePkg);
-                if (r != null && r.sessionMin > 0) {
+                if (r != null && (r.sessionMin > 0 || Prefs.p.getLong(P_SESS_BUDGET + activePkg, 0L) > 0)) {
                     long prev = Prefs.p.getLong(P_SESS + activePkg, 0L);
                     Prefs.p.edit().putLong(P_SESS + activePkg, prev + dt).putLong(P_SESS_AT + activePkg, now).apply();
                 }
@@ -217,44 +230,159 @@ final class Limits {
         activeStartWall = 0;
     }
 
+    /** Resets an expired break window; if the user voluntarily tapped Quit now, folds unused time into the bank. */
+    private static void maybeResetSession(Context c, Rule r, long now) {
+        if (r == null) return;
+        String pkg = r.pkg;
+        long leftAt = Prefs.p.getLong(P_SESS_AT + pkg, 0L);
+        if (leftAt <= 0) return;
+        long resetGap = Math.max(r.cooldownMin, 1) * 60_000L;
+        if (now < leftAt || now - leftAt >= resetGap) {
+            long quitAt = Prefs.p.getLong(P_QUIT_AT + pkg, 0L);
+            if (quitAt > 0 && r.sessionMin > 0) {
+                long prevBudget = Prefs.p.getLong(P_SESS_BUDGET + pkg, r.sessionMin * 60_000L);
+                long prevUsed = Prefs.p.getLong(P_SESS + pkg, 0L);
+                long leftover = Math.max(0L, prevBudget - prevUsed);
+                if (leftover > 0) {
+                    long curBank = Prefs.p.getLong(P_BANK + pkg, 0L);
+                    long nextBank = Math.min(MAX_BANK_MS, curBank + leftover);
+                    Prefs.p.edit().putLong(P_BANK + pkg, nextBank).apply();
+                }
+            }
+            clearSession(c, pkg);
+        }
+    }
+
     static synchronized void startActive(Context c, String pkg) {
         ensureLoaded(c);
         if (pkg.equals(activePkg) && activeStartWall > 0) return;
         flushActive(c);
         Rule r = rules.get(pkg);
         long now = System.currentTimeMillis();
-        if (r != null && r.sessionMin > 0) {
-            long leftAt = Prefs.p.getLong(P_SESS_AT + pkg, 0L);
-            long resetGap = Math.max(r.cooldownMin, 1) * 60_000L;
-            // Only reset the session timer after a full break (cooldown duration, or at least 1 min).
-            if (leftAt > 0 && (now < leftAt || now - leftAt >= resetGap)) {
-                clearSession(c, pkg);
+        if (r != null) {
+            maybeResetSession(c, r, now);
+            // Active resume clears the quit flag so saved time isn't double-displayed while running.
+            if (Prefs.p.getLong(P_QUIT_AT + pkg, 0L) > 0) {
+                Prefs.p.edit().remove(P_QUIT_AT + pkg).apply();
+            }
+            if (r.sessionMin > 0 && Prefs.p.getLong(P_SESS_BUDGET + pkg, 0L) <= 0) {
+                long bank = Prefs.p.getLong(P_BANK + pkg, 0L);
+                long budget = r.sessionMin * 60_000L + Math.min(MAX_BANK_MS, bank);
+                Prefs.p.edit().putLong(P_SESS_BUDGET + pkg, budget).remove(P_BANK + pkg).apply();
             }
         }
         activePkg = pkg;
         activeStartWall = now;
     }
 
+    static synchronized long sessionBudgetMs(Context c, String pkg) {
+        ensureLoaded(c);
+        long b = Prefs.p.getLong(P_SESS_BUDGET + pkg, 0L);
+        if (b > 0) return b;
+        Rule r = rules.get(pkg);
+        return r != null && r.sessionMin > 0 ? r.sessionMin * 60_000L : 0L;
+    }
+
     static synchronized long sessionUsedMs(Context c, String pkg) {
         ensureLoaded(c);
         Rule r = rules.get(pkg);
-        if (r == null || r.sessionMin <= 0) return 0L;
+        long activeBudget = Prefs.p.getLong(P_SESS_BUDGET + pkg, 0L);
+        if (r == null || (r.sessionMin <= 0 && activeBudget <= 0)) return 0L;
         long now = System.currentTimeMillis();
         if (pkg.equals(activePkg) && activeStartWall > 0) {
             return Prefs.p.getLong(P_SESS + pkg, 0L) + Math.max(0L, now - activeStartWall);
         }
-        long leftAt = Prefs.p.getLong(P_SESS_AT + pkg, 0L);
-        long resetGap = Math.max(r.cooldownMin, 1) * 60_000L;
-        if (leftAt > 0 && (now < leftAt || now - leftAt >= resetGap)) {
-            clearSession(c, pkg);
-            return 0L;
-        }
+        maybeResetSession(c, r, now);
         return Prefs.p.getLong(P_SESS + pkg, 0L);
     }
 
     static synchronized void clearSession(Context c, String pkg) {
         ensureLoaded(c);
-        Prefs.p.edit().remove(P_SESS + pkg).remove(P_SESS_AT + pkg).apply();
+        Prefs.p.edit().remove(P_SESS + pkg).remove(P_SESS_AT + pkg)
+                .remove(P_SESS_BUDGET + pkg).remove(P_QUIT_AT + pkg).apply();
+    }
+
+    /** Daily limit including any extra minutes earned from solving chess puzzles today. */
+    static synchronized long effectiveDailyMs(Context c, Rule r) {
+        ensureLoaded(c);
+        if (r == null || r.dailyMin <= 0) return Long.MAX_VALUE;
+        return r.dailyMin * 60_000L + Prefs.p.getLong(P_DAILY_EXT + r.pkg, 0L);
+    }
+
+    /** Total remaining time for the currently running limited app (min of session/bonus and daily). */
+    static synchronized long remainingMs(Context c, String pkg) {
+        ensureLoaded(c);
+        Rule r = rules.get(pkg);
+        if (r == null) return Long.MAX_VALUE;
+        long dailyLeft = r.dailyMin > 0 ? Math.max(0L, effectiveDailyMs(c, r) - usedTodayMs(c, pkg)) : Long.MAX_VALUE;
+        long budget = sessionBudgetMs(c, pkg);
+        long sessLeft = budget > 0 ? Math.max(0L, budget - sessionUsedMs(c, pkg)) : Long.MAX_VALUE;
+        return Math.min(dailyLeft, sessLeft);
+    }
+
+    /** Saved unused time ready to roll into the next session (including pending quit-early remainder). */
+    static synchronized long savedBankMs(Context c, String pkg) {
+        ensureLoaded(c);
+        Rule r = rules.get(pkg);
+        if (r == null || r.sessionMin <= 0) return 0L;
+        long total = Prefs.p.getLong(P_BANK + pkg, 0L);
+        long quitAt = Prefs.p.getLong(P_QUIT_AT + pkg, 0L);
+        if (quitAt > 0) {
+            long prevBudget = Prefs.p.getLong(P_SESS_BUDGET + pkg, r.sessionMin * 60_000L);
+            long prevUsed = Prefs.p.getLong(P_SESS + pkg, 0L);
+            total += Math.max(0L, prevBudget - prevUsed);
+        }
+        if (r.dailyMin > 0) {
+            long dailyLeft = Math.max(0L, effectiveDailyMs(c, r) - usedTodayMs(c, pkg));
+            total = Math.min(total, dailyLeft);
+        }
+        return Math.min(MAX_BANK_MS, total);
+    }
+
+    /**
+     * Voluntarily ends the active session when the user clicks "Quit now" on the timer pill.
+     * For session-limited apps, marks the unused remainder so it folds into the next session bank
+     * after the break window (preventing rapid quit/reopen farming while honoring unused time).
+     * Returns the remaining time preserved (ms).
+     */
+    static synchronized long quitAndBank(Context c, String pkg) {
+        ensureLoaded(c);
+        flushActive(c);
+        Rule r = rules.get(pkg);
+        if (r == null) return 0L;
+        long now = System.currentTimeMillis();
+        long left = remainingMs(c, pkg);
+        if (left == Long.MAX_VALUE) left = 0L;
+        if (r.sessionMin > 0) {
+            if (Prefs.p.getLong(P_SESS_BUDGET + pkg, 0L) <= 0) {
+                long bank = Prefs.p.getLong(P_BANK + pkg, 0L);
+                Prefs.p.edit().putLong(P_SESS_BUDGET + pkg, r.sessionMin * 60_000L + Math.min(MAX_BANK_MS, bank))
+                        .remove(P_BANK + pkg).apply();
+            }
+            Prefs.p.edit().putLong(P_QUIT_AT + pkg, now).putLong(P_SESS_AT + pkg, now).apply();
+        } else {
+            clearSession(c, pkg);
+        }
+        clearUnlock(c, pkg);
+        return left;
+    }
+
+    /** Grants bonus minutes after solving the mini chess puzzle (works for session, cooldown, and daily blocks). */
+    static synchronized void grantBonus(Context c, String pkg, int minutes) {
+        ensureLoaded(c);
+        Rule r = rules.get(pkg);
+        if (r == null) return;
+        long bonusMs = Math.max(1, minutes) * 60_000L;
+        clearCooldown(c, pkg);
+        clearSession(c, pkg);
+        if (r.dailyMin > 0) {
+            long dLeft = Math.max(0L, effectiveDailyMs(c, r) - usedTodayMs(c, pkg));
+            if (dLeft < bonusMs) {
+                long ext = Prefs.p.getLong(P_DAILY_EXT + pkg, 0L);
+                Prefs.p.edit().putLong(P_DAILY_EXT + pkg, ext + (bonusMs - dLeft)).apply();
+            }
+        }
+        Prefs.p.edit().putLong(P_SESS_BUDGET + pkg, bonusMs).apply();
     }
 
     static synchronized void addUsed(Context c, String pkg, long ms) {
@@ -268,7 +396,7 @@ final class Limits {
     static synchronized void ensureDailyReached(Context c, Rule r) {
         ensureLoaded(c);
         if (r == null || r.dailyMin <= 0) return;
-        long target = r.dailyMin * 60_000L;
+        long target = effectiveDailyMs(c, r);
         long prev = localUsed.containsKey(r.pkg) ? localUsed.get(r.pkg) : Prefs.p.getLong(P_USED + r.pkg, 0L);
         if (prev < target) {
             localUsed.put(r.pkg, target);
@@ -397,7 +525,7 @@ final class Limits {
         long now = System.currentTimeMillis();
         if (r.gate == GATE_HARD) return new Check(REASON_HARD, 0);
         if (r.dailyMin > 0) {
-            long left = r.dailyMin * 60_000L - usedTodayMs(c, pkg);
+            long left = effectiveDailyMs(c, r) - usedTodayMs(c, pkg);
             if (left <= 0) return new Check(REASON_DAILY, msToMidnight());
         }
         long cool = cooldownUntil(c, pkg);

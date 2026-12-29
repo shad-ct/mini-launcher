@@ -48,7 +48,12 @@ public class GateActivity extends Activity {
     private TextView bigNum, subText, errText, openBtn;
     private View progFill, progTrack;
     private EditText ansInput;
+    private ChessPuzzle.Session chessSession;
+    private ChessBoardView chessView;
+    private TextView chessStatus, chessHintBtn;
+    private Runnable chessTask;
     private boolean backHooked;
+    private boolean bonusGrantPending;
 
     static Intent intent(Context c, String pkg, String label, int reason,
             ComponentName cn, UserHandle user, String appKey, boolean wentHome) {
@@ -124,6 +129,7 @@ public class GateActivity extends Activity {
 
     private void stopTick() {
         if (tick != null) { h.removeCallbacks(tick); tick = null; }
+        if (chessTask != null) { h.removeCallbacks(chessTask); chessTask = null; }
     }
 
     @SuppressWarnings("deprecation")
@@ -176,6 +182,10 @@ public class GateActivity extends Activity {
         errText = null;
         progFill = null;
         progTrack = null;
+        chessView = null;
+        chessStatus = null;
+        chessHintBtn = null;
+        bonusGrantPending = false;
 
         if (rsn == Limits.REASON_GATE) {
             int g = Limits.resolveGate(rule);
@@ -241,7 +251,7 @@ public class GateActivity extends Activity {
         sb.append(rule.unlockMode == Limits.UNLOCK_GRACE
                 ? S.g(S.lim_foot_grace, rule.graceMin) : S.g(S.lim_foot_once));
         if (rule.dailyMin > 0) {
-            long left = Math.max(0, rule.dailyMin * 60_000L - Limits.usedTodayMs(this, pkg));
+            long left = Math.max(0, Limits.effectiveDailyMs(this, rule) - Limits.usedTodayMs(this, pkg));
             sb.append(" • ").append(S.g(S.lim_left_today, Limits.fmtDuration(left)));
         }
         TextView ft = UI.tv(this, sb.toString(), UI.TS_CAPTION, Pal.dim);
@@ -411,6 +421,18 @@ public class GateActivity extends Activity {
         addBtn(btnRow(box), S.g(S.lim_go_home), true, this::cancelAndExit);
     }
 
+    private void addBonusOffer(LinearLayout box) {
+        TextView more = UI.btn(this, S.g(S.lim_more_time), false);
+        UI.clk(more, this::showChess);
+        LinearLayout.LayoutParams mp = UI.lp(-1, -2);
+        mp.topMargin = UI.dp(10);
+        box.addView(more, mp);
+        TextView hint = UI.tv(this, S.g(S.lim_more_hint, Limits.BONUS_MIN), UI.TS_CAPTION, Pal.dim);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, UI.dp(6), 0, 0);
+        box.addView(hint);
+    }
+
     private void showDaily() {
         LinearLayout box = card();
         addSub(box, S.g(S.lim_daily_msg, rule.dailyMin));
@@ -420,10 +442,11 @@ public class GateActivity extends Activity {
         hint.setPadding(0, 0, 0, UI.dp(20));
         box.addView(hint);
         addBtn(btnRow(box), S.g(S.lim_go_home), true, this::cancelAndExit);
+        addBonusOffer(box);
         tick = new Runnable() {
             @Override public void run() {
                 long ms = Limits.msToMidnight();
-                if (Limits.usedTodayMs(GateActivity.this, pkg) < rule.dailyMin * 60_000L) {
+                if (Limits.usedTodayMs(GateActivity.this, pkg) < Limits.effectiveDailyMs(GateActivity.this, rule)) {
                     render(rule.gate != Limits.GATE_NONE ? Limits.REASON_GATE : Limits.REASON_SESSION);
                     return;
                 }
@@ -446,6 +469,7 @@ public class GateActivity extends Activity {
         addBig(box, Limits.fmtDuration(until - System.currentTimeMillis()));
         addBar(box);
         addBtn(btnRow(box), S.g(S.lim_go_home), true, this::cancelAndExit);
+        addBonusOffer(box);
         tick = new Runnable() {
             @Override public void run() {
                 long left = until - System.currentTimeMillis();
@@ -480,6 +504,150 @@ public class GateActivity extends Activity {
             if (rule.gate != Limits.GATE_NONE) render(Limits.REASON_GATE);
             else unlockAndOpen();
         });
+        addBonusOffer(box);
+    }
+
+    /** Mini chess puzzle screen: solve a verified mate-in-2 or mate-in-3 to unlock +3 min. */
+    private void showChess() {
+        stopTick();
+        hideKb();
+        if (chessSession == null) chessSession = new ChessPuzzle.Session(ChessPuzzle.current(this));
+        else chessSession.reset();
+
+        root.removeAllViews();
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setVerticalFadingEdgeEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        LinearLayout outer = UI.col(this);
+        outer.setGravity(Gravity.CENTER);
+        outer.setPadding(UI.dp(16), UI.dp(16), UI.dp(16), UI.dp(16));
+
+        LinearLayout box = UI.col(this);
+        box.setBackground(UI.round(Pal.surf, UI.R_SHEET));
+        box.setPadding(UI.dp(16), UI.dp(20), UI.dp(16), UI.dp(18));
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        outer.addView(box, UI.lp(-1, -2));
+
+        TextView appTv = UI.tv(this, label, UI.TS_TITLE, Pal.fg);
+        appTv.setTypeface(UI.tf, Typeface.BOLD);
+        appTv.setGravity(Gravity.CENTER);
+        box.addView(appTv);
+
+        TextView meta = UI.tv(this,
+                chessSession.puzzle.name + "  •  "
+                        + S.g(S.lim_chess_mate_in, chessSession.puzzle.movesToMate, Limits.BONUS_MIN),
+                UI.TS_CAPTION, Pal.dim);
+        meta.setGravity(Gravity.CENTER);
+        meta.setPadding(0, UI.dp(4), 0, UI.dp(8));
+        box.addView(meta);
+
+        chessStatus = UI.tv(this, S.g(S.lim_chess_turn), UI.TS_ROW, Pal.fg);
+        chessStatus.setTypeface(UI.tf, Typeface.BOLD);
+        chessStatus.setGravity(Gravity.CENTER);
+        chessStatus.setPadding(0, 0, 0, UI.dp(12));
+        box.addView(chessStatus);
+
+        int sw = getResources().getDisplayMetrics().widthPixels - Ins.l - Ins.r - UI.dp(64);
+        int sh = getResources().getDisplayMetrics().heightPixels - Ins.t - Ins.b - UI.dp(250);
+        int boardSz = Math.max(UI.dp(220), Math.min(sw, Math.max(UI.dp(240), sh)));
+
+        chessView = new ChessBoardView(this);
+        chessView.bind(chessSession, this::onChessMove);
+        LinearLayout.LayoutParams bp = UI.lp(boardSz, boardSz);
+        bp.bottomMargin = UI.dp(14);
+        box.addView(chessView, bp);
+
+        LinearLayout row = btnRow(box);
+        addBtn(row, S.g(S.lim_go_home), false, this::cancelAndExit);
+        addBtn(row, S.g(S.lim_chess_retry), false, () -> {
+            if (chessTask != null) { h.removeCallbacks(chessTask); chessTask = null; }
+            if (chessSession == null || chessSession.solved) return;
+            chessSession.reset();
+            if (chessView != null) { chessView.clearSelection(); chessView.setLocked(false); chessView.invalidate(); }
+            if (chessStatus != null) {
+                chessStatus.setTextColor(Pal.fg);
+                chessStatus.setText(S.g(S.lim_chess_turn));
+            }
+        });
+        chessHintBtn = addBtn(row, S.g(S.lim_chess_hint), true, () -> {
+            if (chessSession == null || chessSession.solved || chessSession.awaitingBlack) return;
+            chessSession.revealHint();
+            if (chessView != null) chessView.invalidate();
+        });
+        chessHintBtn.setVisibility(View.GONE);
+
+        sv.addView(outer);
+        root.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+        applyIns();
+    }
+
+    private void onChessMove(int result) {
+        if (chessSession == null || chessView == null || chessStatus == null) return;
+        if (chessTask != null) { h.removeCallbacks(chessTask); chessTask = null; }
+
+        if (result == ChessPuzzle.Session.RES_CHECKMATE) {
+            chessView.setLocked(true);
+            chessStatus.setTextColor(0xFF4CAF50);
+            chessStatus.setText(S.g(S.lim_chess_win, Limits.BONUS_MIN));
+            if (chessHintBtn != null) chessHintBtn.setVisibility(View.GONE);
+            bonusGrantPending = true;
+            ChessPuzzle.advance(this);
+            Limits.grantBonus(this, pkg, Limits.BONUS_MIN);
+            chessTask = () -> {
+                chessTask = null;
+                if (!isFinishing() && bonusGrantPending) {
+                    bonusGrantPending = false;
+                    chessSession = null;
+                    unlockAndOpen();
+                }
+            };
+            h.postDelayed(chessTask, 900L);
+            return;
+        }
+
+        if (result == ChessPuzzle.Session.RES_CORRECT_WAIT_BLACK) {
+            chessView.setLocked(true);
+            chessStatus.setTextColor(Pal.dim);
+            chessStatus.setText(S.g(S.lim_chess_wait));
+            chessTask = () -> {
+                chessTask = null;
+                if (chessSession == null || chessView == null || chessStatus == null) return;
+                chessSession.playBlackReply();
+                chessView.setLocked(false);
+                chessView.invalidate();
+                chessStatus.setTextColor(Pal.fg);
+                chessStatus.setText(chessSession.movesLeft <= 1
+                        ? S.g(S.lim_chess_one_left)
+                        : S.g(S.lim_chess_moves_left, chessSession.movesLeft));
+            };
+            h.postDelayed(chessTask, 450L);
+            return;
+        }
+
+        if (result == ChessPuzzle.Session.RES_WRONG) {
+            chessView.setLocked(true);
+            chessStatus.setTextColor(0xFFFF6E6E);
+            chessStatus.setText(S.g(S.lim_chess_wrong));
+            if (chessHintBtn != null && chessSession.attempts >= 3) {
+                chessHintBtn.setVisibility(View.VISIBLE);
+            }
+            chessTask = () -> {
+                chessTask = null;
+                if (chessSession == null || chessView == null || chessStatus == null) return;
+                chessSession.revertWrong();
+                chessView.setLocked(false);
+                chessView.invalidate();
+                chessStatus.setTextColor(Pal.fg);
+                chessStatus.setText(chessSession.movesLeft < chessSession.puzzle.movesToMate
+                        ? (chessSession.movesLeft <= 1
+                                ? S.g(S.lim_chess_one_left)
+                                : S.g(S.lim_chess_moves_left, chessSession.movesLeft))
+                        : S.g(S.lim_chess_turn));
+            };
+            h.postDelayed(chessTask, 700L);
+        }
     }
 
     private void hideKb() {
@@ -526,6 +694,7 @@ public class GateActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         if (pkg != null && pkg.equals(showingPkg)) showingPkg = null;
+        if (chessTask != null) { h.removeCallbacks(chessTask); chessTask = null; }
         if (reason == Limits.REASON_GATE && tick != null && openBtn != null && !openBtn.isEnabled()) {
             waitPaused = true;
             stopTick();
@@ -535,6 +704,31 @@ public class GateActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (pkg != null && !isFinishing()) showingPkg = pkg;
+        if (bonusGrantPending) {
+            bonusGrantPending = false;
+            chessSession = null;
+            unlockAndOpen();
+            return;
+        }
+        if (chessSession != null && chessSession.awaitingBlack && chessView != null && chessStatus != null) {
+            chessSession.playBlackReply();
+            chessView.setLocked(false);
+            chessView.invalidate();
+            chessStatus.setTextColor(Pal.fg);
+            chessStatus.setText(chessSession.movesLeft <= 1
+                    ? S.g(S.lim_chess_one_left)
+                    : S.g(S.lim_chess_moves_left, chessSession.movesLeft));
+        } else if (chessSession != null && chessSession.badFrom >= 0 && chessView != null && chessStatus != null) {
+            chessSession.revertWrong();
+            chessView.setLocked(false);
+            chessView.invalidate();
+            chessStatus.setTextColor(Pal.fg);
+            chessStatus.setText(chessSession.movesLeft < chessSession.puzzle.movesToMate
+                    ? (chessSession.movesLeft <= 1
+                            ? S.g(S.lim_chess_one_left)
+                            : S.g(S.lim_chess_moves_left, chessSession.movesLeft))
+                    : S.g(S.lim_chess_turn));
+        }
         if (waitPaused && reason == Limits.REASON_GATE && openBtn != null && !openBtn.isEnabled()) {
             waitPaused = false;
             waitEndElapsed = SystemClock.elapsedRealtime() + waitTotalMs;
