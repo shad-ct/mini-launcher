@@ -41,11 +41,12 @@ Requirements: JDK 17+, Android SDK with `platforms/android-36`, numeric `build-t
 | `AppListView.java` | Searchable List or Grid (`3–6` cols) app drawer, icons-only mode, rounded app cards, A–Z index strip, usage badges, deduplicated `Recent` apps |
 | `WidgetsPage.java` | Title-less free-form native `AppWidgetHost` canvas with smart snap guides on move & resize, configure, remove |
 | `WidgetPickerScreen.java` | Searchable picker of installed Android `AppWidgetProviderInfo`s (including work profile) |
-| `Limits.java` | Per-package app limits, gate rules, cooldowns, grace windows, today's tracked usage, **time bank rollover (`lim_bk`, `lim_qa`, `lim_sb`)**, and **chess bonus time (`lim_de`, `grantBonus`)** |
-| `GateActivity.java` | Isolated focus-gate overlay (`Wait` timer, `Math` puzzle, `Block`, `Daily limit`, `Cooldown`, `Session expired`, and **interactive mini chess bonus screen**) |
-| `ChessPuzzle.java` | Pure-Java chess rules engine (legal moves, check/checkmate) and 12 verified Mate-in-2 / Mate-in-3 puzzles (`maximum-feature` branch) |
+| `Limits.java` | Per-package app limits, **app groups (`lim_groups`/`lim_grp:`)**, **day & time-of-day schedules** (incl. overnight windows), **strict-mode protection settings**, gate rules, cooldowns, grace windows, today's tracked usage, **time bank rollover (`lim_bk`, `lim_qa`, `lim_sb`)**, and **chess bonus time (`lim_de`, `grantBonus`)** |
+| `StrictGuard.java` | `BottomSheet` unlock challenge (`Wait 15s`, `Chess`, or `Math`) protecting disabling/editing/deleting limits, groups, and strict-mode settings (`maximum-feature` branch) |
+| `GateActivity.java` | Isolated focus-gate overlay (`Wait` timer, `Math` puzzle, `Block`, **Scheduled block**, `Daily limit`, `Cooldown`, `Session expired`, group subtitle, and **interactive mini chess bonus screen**) |
+| `ChessPuzzle.java` | Pure-Java chess rules engine (legal moves, check/checkmate) and 30 verified easy-to-friendly Mate-in-1 / forcing Mate-in-2 puzzles (`maximum-feature` branch) |
 | `ChessBoardView.java` | Theme-aware vector `Canvas` chessboard with geometric Staunton-style piece silhouettes, legal move markers, check/error/hint highlights (`maximum-feature` branch) |
-| `LimitsScreen.java` | `Screen time` tab content: Today usage summary card, Accessibility/Usage banners, limited app cards (incl. saved time bank), rule editor `BottomSheet` |
+| `LimitsScreen.java` | `Screen time` tab content: Today usage summary card, **`Protect limits` strict-mode card**, **App groups**, limited app cards (incl. schedules & saved time bank), shared rule+schedule editor `BottomSheet`, searchable multi-app group picker, and 2-button `Add app` / `New group` bar |
 | `LockService.java` | Optional `AccessibilityService`: double-tap lock, system-wide app limit enforcement (`eventTypes = 0` when no limits active, `canRetrieveWindowContent=false`), draggable & tappable `TYPE_ACCESSIBILITY_OVERLAY` countdown pill with **`Quit now`** early-exit banking menu + confirmation toast |
 | `Snap.java` | Shared smart alignment guide math, haptic tick feedback, and hairline `Guides` overlay for Home & Widgets |
 | `SettingsScreen.java` | Two-tab settings (`Launcher` & `Screen time`), no back icon; swipe right or system Back exits |

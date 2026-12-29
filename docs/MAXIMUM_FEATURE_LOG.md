@@ -12,8 +12,8 @@ Two connected enhancements to Mini Launcher's App Limits / Screen Time experienc
 
 1. **Bonus time via a short chess puzzle ("Use it a little more")**
    - When a limited app's time ends (`Session expired`, `Cooldown`, or `Daily limit`), show a **"Use it a little more"** option.
-   - Tapping it opens an interactive mini chess puzzle (Mate-in-2 or Mate-in-3 — 2 to 3 moves away from winning, White to move).
-   - Wrong moves show red feedback and let the user retry as many times as needed; after 3 wrong attempts, a subtle **Hint** button appears to highlight which piece to move.
+   - Tapping it opens an interactive mini chess puzzle (Mate-in-1 or forcing Mate-in-2 — approachable 1- to 2-move checkmates, White to move).
+   - Wrong moves show red feedback and let the user retry as many times as needed; after 2 wrong attempts, a subtle **Hint** button appears to highlight which piece to move.
    - Solving the puzzle (checkmate) grants **+3 minutes** (`Limits.BONUS_MIN = 3`) of extra app time and opens the app.
 
 2. **Quit anytime + bank unused time (Tappable floating countdown pill)**
@@ -23,7 +23,22 @@ Two connected enhancements to Mini Launcher's App Limits / Screen Time experienc
    - For session-limited apps, that saved **2:00** rolls over into the next fresh session after the break window (`max(cooldownMin, 1)` min), so the next session gets **`3:00 + 2:00 = 5:00`**.
    - The `Screen time` tab displays saved time right on the app's rule card (`• 02:00 saved`).
 
-3. **Documentation & tracking on this branch**
+4. **Protect limits (Strict mode — disable/edit friction)**
+   - Toggle in `Settings → Screen time` (`Protect limits`, off by default) with 3 unlock challenge choices: **`Wait 15s`** (default), **`Chess`**, and **`Math`**.
+   - **Adding stays instant** (new app limit, new group, re-enabling a paused rule/group, turning protection ON).
+   - **Weakening/disabling requires the challenge** (turning protection OFF, switching challenge type while ON, toggling a rule/group OFF, deleting a rule/group, or opening an existing rule/group to edit — from both `Screen time` and long-press app menu).
+
+5. **App Groups (shared combined limits)**
+   - Create named groups of apps (e.g., `"Social"` = Instagram + TikTok + YouTube) via the **`+ New group`** button and a searchable multi-app picker.
+   - All apps in a group share **one combined rule, daily usage total, session timer, cooldown, rollover time bank, chess bonus extension, and schedule**.
+
+6. **Day & Time-of-Day Schedules (for both individual apps and groups)**
+   - Pick **`Every day`**, **`Weekdays`**, **`Weekends`**, or toggle individual **`M T W T F S S`** days.
+   - Optionally set a **`From` / `To`** time window via Android's native `TimePickerDialog` (or **`All day`**).
+   - Supports both **same-day windows** (e.g., `09:00–17:00`) and **overnight windows** (e.g., `22:00–07:00` — e.g. Weekdays `22:00–07:00` blocks Fri night through Sat morning, not Sun morning).
+   - Outside the scheduled window, the app opens freely; `LockService` automatically schedules a kick at `nextScheduledInMs()` so apps opened before the window begins are closed the moment the window starts.
+
+7. **Documentation & tracking on this branch**
    - Track what is being built, why, how, expected output, what went wrong, and a living backlog of done / pending / future items (`docs/MAXIMUM_FEATURE_LOG.md`, `docs/BACKLOG.md`, `docs/ARCHITECTURE.md`).
 
 ---
@@ -44,21 +59,12 @@ Two connected enhancements to Mini Launcher's App Limits / Screen Time experienc
   - FEN piece-placement parsing (`a8` = index 0 ... `h1` = index 63).
   - Full legal move generation for Pawn (single/double push, capture, auto-Queen promotion), Knight, Bishop, Rook, Queen, King.
   - Pin/check filtering (disallows leaving own king in check), check detection, and checkmate detection.
-- **12 curated, offline-verified classic puzzles** (9 Mate-in-2, 3 Mate-in-3):
-  1. Opera Game (Morphy) — M2: `1. Qb8+ Nxb8 2. Rd8#`
-  2. Smothered Mate — M2: `1. Qg8+ Rxg8 2. Nf7#`
-  3. Back-Rank Sacrifice — M2: `1. Qe8+ Rxe8 2. Rxe8#`
-  4. Legal's Trap — M2: `1. Nf6+ gxf6 2. Bxf7#`
-  5. Queen & Bishop Battery — M2: `1. Qxf7+ Rxf7 2. Re8#` (or `...Kh8 2. Qxf8#`)
-  6. Quiet Threat (Damiano) — M2: `1. Qh6` (`...g5 2. Qxg5#` or any other `2. Qg7#`)
-  7. Corner Mate — M2: `1. Qxf7+ Kh8 2. Qg8#`
-  8. Double Rook Sacrifice — M2: `1. Rxd8+ Rxd8 2. Rxd8#`
-  9. Rook Deflection — M2: `1. Qxb8+ Rd8 2. Qxd8#`
-  10. Lolli's Sacrifice — M3: `1. Qxh7+ Kxh7 2. Rh3+ Kg8 3. Rh8#`
-  11. Philidor's Legacy — M3: `1. Nh6+ Kh8 2. Qg8+ Rxg8 3. Nf7#`
-  12. Double Sacrifice — M3: `1. Rxd8+ Rxd8 2. Qe8+ Rxe8 3. Rxe8#`
-- Persists `chess_idx` in `Prefs` and advances only when a puzzle is solved, so users cycle cleanly through all 12 without repeating back-to-back.
-- Accepts **any** legal White move delivering immediate checkmate (handles alternate mates like Damiano's `Qg7#` / `Qxg5#` after `1...g5`).
+- **30 curated, offline-verified easy-to-friendly puzzles** (**19 Mate-in-1 + 11 forcing Mate-in-2**, zero obscure quiet moves, zero Mate-in-3s, interleaved so easy 1-move wins alternate with clean 2-move checkmates):
+  - **Mate-in-1 (19):** Scholar's Mate, Back-Rank Rook, Arabian Mate, Ladder Mate, Smothered Knight, Bishop-Supported Kiss, Queen + Knight Strike, Bishop + Rook Lift, Queenside Battery, Diagonal Ambush, Pawn-Guarded Finish, Corridor Rook, Corner Rook, Knight & Rook Pin, Queenside Strike, Corridor Queen, King & Queen Edge, Knight & Queen Mate, Damiano Kiss.
+  - **Forcing Mate-in-2 (11):** Opera Game, Smothered Mate, Back-Rank Sacrifice, Queen & Bishop Battery, Legal's Trap, Corner Mate, Pawn Promotion (`e7e8` auto-Queen), Double Rook Sacrifice, Rook Deflection, Deflecting the Guard, Pinned Back Rank.
+- Every Mate-in-2 starts with a **check** and has no mate-in-1 shortcut. Every single position is legal (both kings present, Black not already in check, no pawns on rank 1 or 8, unique key move).
+- Persists `chess_idx` in `Prefs` and advances only when a puzzle is solved, so users cycle cleanly through all 30 without repeating back-to-back.
+- Accepts **any** legal White move delivering immediate checkmate.
 
 ### 3.2 Vector Chessboard (`ChessBoardView.java`)
 - Custom `View` rendering an 8×8 rounded board directly on `Canvas`:
@@ -94,7 +100,7 @@ Key methods:
 ### 3.4 Gate Overlay & Floating Pill (`GateActivity.java`, `LockService.java`, `LimitsScreen.java`)
 - **`GateActivity.java`:**
   - Adds `addBonusOffer(box)` ("Use it a little more" + "Win a short chess puzzle for +3 min") to `showDaily()`, `showCooldown()`, and `showSessionExpired()`.
-  - Adds `showChess()` view using a `ScrollView` + dynamic board sizing + `Retry` + progressive `Hint` (shown after 3 wrong moves).
+  - Adds `showChess()` view using a `ScrollView` + dynamic board sizing + `Retry` + progressive `Hint` (shown after 2 wrong moves).
   - Handles `onPause()` / `onResume()` safely so delayed Black replies, wrong-move resets, and bonus-grant transitions never get stuck or dropped.
   - Uses `Limits.effectiveDailyMs()` in `showDaily()` tick and footer caption so bonus time displays accurately.
 - **`LockService.java`:**
@@ -106,6 +112,13 @@ Key methods:
 - **`LimitsScreen.java`:**
   - Shows `• MM:SS saved` on the rule card summary whenever `Limits.savedBankMs(a, r.pkg) >= 1000L`.
 
+### 3.5 Strict Mode, App Groups & Schedules (`Limits.java`, `StrictGuard.java`, `LimitsScreen.java`)
+- **Rule serialization (backwards compatible):** Extended from 9 to 12 comma-separated fields (`...,daysMask,startMin,endMin`). Existing 9-field rules parse seamlessly as `ALL_DAYS (127), 0, 0` (Every day, All day).
+- **Group storage:** `lim_groups` (StringSet of IDs) + `lim_grp:<id>` (`name\n<pkgs;csv>\n<rule.pack()>`). All runtime limit keys reuse a shared `subjectKey` (`pkg` for individual apps, `"grp:" + id` for groups) so cooldowns, sessions, banks, and chess bonuses work identically for both.
+- **Strict mode keys:** `lim_strict_on` (boolean, default `false`), `lim_strict_mode` (`0=Wait 15s`, `1=Chess`, `2=Math`). `StrictGuard.guard(a, action)` shows a cancellable `BottomSheet` challenge and executes `action` only after passing. Guarding inside `LimitsScreen.editSheet()` protects both `Settings → Screen time` and long-press app menu → `Limit`.
+- **Scheduled hard blocks:** New `Limits.REASON_SCHEDULE = 5` displays `"Blocked during scheduled time (<summary>)."` with a live countdown to `activeEndInMs()` in `GateActivity`.
+- **APK note:** Uses Android's native `TimePickerDialog` and reuses `ChessBoardView` + `BottomSheet` + `Toggle` to keep APK overhead minimal.
+
 ---
 
 ## 4. Expected Output
@@ -115,8 +128,8 @@ Key methods:
 | Session (3 min) expires, no cooldown | Gate shows `Session limit (3 min) reached.` with `Go home`, `Open again`, and **`Use it a little more`** (`Win a short chess puzzle for +3 min`). |
 | Session (3 min) expires, with cooldown (e.g., 5 min) | Gate shows cooldown timer + **`Use it a little more`**. |
 | Daily limit reached | Gate shows reset countdown to midnight + **`Use it a little more`**. |
-| User taps **Use it a little more** | Opens interactive chessboard (`Mate in 2 • +3 min` or `Mate in 3 • +3 min`). Only legal White moves can be played. |
-| User plays a wrong move | Square flashes red, `"Not the winning move — try again."` shows for 700 ms, then board reverts cleanly. After 3 failed moves, **Hint** button appears and outlines the piece to move. |
+| User taps **Use it a little more** | Opens interactive chessboard (`Mate in 1 • +3 min` or `Mate in 2 • +3 min`). Only legal White moves can be played. |
+| User plays a wrong move | Square flashes red, `"Not the winning move — try again."` shows for 700 ms, then board reverts cleanly. After 2 failed moves, **Hint** button appears and outlines the piece to move. |
 | User delivers checkmate | Green highlight, `"Checkmate! +3:00 unlocked"` shows for 900 ms, `chess_idx` advances, bonus `+3:00` is granted, app opens with floating pill at `03:00`. |
 | User taps running timer pill (`02:00` left of `03:00`) | Compact card opens beside pill: `02:00 left`, **`Quit now • +02:00`**, `Keep using`. |
 | User drags timer pill | Moves freely across screen and persists position (does **not** open menu). |
@@ -139,6 +152,9 @@ Key methods:
 | 5 | Custom fonts breaking Unicode chess pieces | `FontScreen` lets users install arbitrary `.ttf`/`.otf` fonts that often omit chess glyphs (`♔♕...`). | Replaced font glyphs with custom geometric `Path` silhouettes in `ChessBoardView.java` (+0 font/image assets, crisp at every DPI). |
 | 6 | Minor status-text reset in `GateActivity.onResume()` | Returning to the app after pausing during a wrong-move flash on move 2/3 would have reset status text to `"White to move"` instead of `"1 move left to win!"`. | Updated `onResume()` to check `chessSession.movesLeft` just like the delayed handler does. |
 | 7 | Scratch `GenStrings.java` initial omission of `lock_service_desc` and `values/usage.xml` | First test run of our temporary replacement script stripped `lock_service_desc` (referenced in `res/xml/lock_service.xml`) and skipped `values/usage.xml`. | Updated the scratch helper to preserve XML-referenced strings (`app_name`, `lock_service_desc`) and scan all `values/*.xml` files. Subsequent build succeeded cleanly on both `master` and `maximum-feature`. |
+| 8 | Original 12 puzzles felt too hard (included quiet move `Qh6` and 3 Mate-in-3s) | User requested easier puzzles and more variety (~30 games). | Replaced with **30 distinct verified puzzles** (**19 Mate-in-1 + 11 forcing Mate-in-2**, zero quiet moves, zero Mate-in-3s) and lowered the **Hint** threshold from `3` → `2` wrong attempts. Also fixed 4 visual polish details caught via rendered previews (filled King cross polygon, square-aware legal-dot contrast, inward coordinate margin, theme-aware red/green status text). |
+| 9 | Duplicate `openGroupSheet` / `openGroupSheetState` method drafted in `LimitsScreen.java` | Initial draft duplicated the group editor setup block. | Consolidated `openGroupSheet()` to delegate directly into `openGroupSheetState(..., showEmptyWarn, ...)`, removing ~85 duplicate lines. |
+| 10 | `BottomSheet` clipped under status bar/cutout when keyboard opened + clipped hard-to-drag `SeekBar` sliders (found in live `V2307` screenshot) | `BottomSheet.ins()` omitted top inset (`Ins.t`), `LimitsScreen` used a fixed `0.62 * height` `ScrollView` ignoring keyboard height `Ins.b`, `Panel.onInterceptTouchEvent` hijacked downward drags inside `ScrollView`, and `SeekBar` had `padding=0` cutting off half the thumb circle. | Kept `scrim` full-screen while applying `Ins.l/t/r/b` margins to `panel`, added `BottomSheet.scrollView()` + exact `Panel.onMeasure()` clamping (so header & `Cancel/OK` stay 100% visible above the keyboard), guarded drag-to-dismiss with `canScrollUpUnder()`, added `IME_ACTION_DONE` hide-keyboard handling on group name input, and replaced all 5 `SeekBar` sliders in `LimitsScreen` with crisp `− / value / +` steppers + 1-tap preset chips. |
 
 ---
 
@@ -156,19 +172,30 @@ Key methods:
 - [x] Add strings to `app/res/values/strings.xml`.
 - [x] Update documentation (`docs/MAXIMUM_FEATURE_LOG.md`, `docs/BACKLOG.md`, `docs/ARCHITECTURE.md`).
 - [x] Run full JVM test harness for `ChessPuzzle` & compile/build APK via Android SDK (`aapt2 + javac + R8 + zipalign + apksigner`).
-- [x] Commit `maximum-feature` branch (push status reported in final summary / remote check).
+- [x] Design and mathematically verify **30 easy-to-friendly puzzles** (19 Mate-in-1 + 11 forcing Mate-in-2, zero quiet moves, zero Mate-in-3s, all unique key moves).
+- [x] Lower progressive **Hint** unlock threshold from `3` → `2` failed attempts.
+- [x] Fix 4 visual polish items spotted in rendered previews (filled King cross on light squares, square-aware legal-dot contrast, inward edge coordinates, White-theme red/green status text).
+- [x] Re-verify full 30-puzzle JVM test suite (`30 / 30` pass) and full release APK build (`132,405` bytes signed, `+0` bytes APK delta from 12-puzzle build), then remove temporary scratch files.
+- [x] Implement **`Protect limits` (Strict mode)** toggle + `StrictGuard` challenge sheet (`Wait 15s`, `Chess`, `Math`); instant ON/add, guarded OFF/edit/delete/downgrade.
+- [x] Implement **App groups** (`Limits.Group`, searchable multi-app picker, shared daily usage, shared session/bank/cooldown/chess bonus, group subtitle in `GateActivity` & timer pill).
+- [x] Implement **Day & Time-of-Day Schedules** (`Every day`, `Weekdays`, `Weekends`, custom `M–S`, `From`/`To` `TimePickerDialog`, `All day`, overnight window handling, `REASON_SCHEDULE`, `nextScheduledInMs()` auto-kick).
+- [x] Verify schedule/overnight/legacy CSV math + full release APK build (`144,693` bytes signed, `+24.0 KB` total vs `master`) + clean scratch files.
+- [ ] Commit & push latest local revision — **held locally until user explicitly asks to push**.
 
 ### What Still Has To Be Done (Next Steps & On-Device QA)
 - [ ] **On-device verification** (install `app/build/mini-launcher.apk` on Android phone/emulator):
   - [ ] Verify session expiration (`3 min`) shows **"Use it a little more"** and opens chessboard cleanly without clipping on small screens and notches.
   - [ ] Verify cooldown and daily-limit screens both launch chess puzzle and grant full `+3:00` on checkmate.
   - [ ] Verify white/black piece readability and square contrast across all 3 themes (**OLED Black**, **White**, **Dracula**) and with custom fonts enabled.
-  - [ ] Verify wrong moves flash red, revert cleanly, and unlock the **Hint** button after 3 failed attempts.
+  - [ ] Verify wrong moves flash red, revert cleanly, and unlock the **Hint** button after 2 failed attempts.
   - [ ] Verify tapping the floating countdown pill opens the action card while dragging still moves & saves pill position smoothly.
   - [ ] Verify tapping outside the floating action card dismisses it without closing the underlying app.
   - [ ] Verify **`Quit now`** at `1:00` used / `2:00` left exits to Home, shows toast, shows `• 02:00 saved` in `Screen time`, resumes `02:00` if reopened immediately, and grants **`05:00`** after the break window.
   - [ ] Verify daily-only limit (`session=0, daily=3m`) quits cleanly and preserves `02:00 left today` without double-counting.
-  - [ ] Verify RAM usage and APK byte size against `master` baseline (`111,549` bytes).
+  - [ ] Verify **`Protect limits`** toggle turns ON instantly, allows adding new limits/groups instantly, and requires `Wait 15s` / `Chess` / `Math` to pause, delete, edit, downgrade challenge, or turn protection OFF (from both `Screen time` and app long-press menu).
+  - [ ] Verify **App groups** combine daily usage across member apps, share session countdown/bank/chess bonus, show `"<Group> group"` on `GateActivity`, and allow renaming / editing apps / deleting.
+  - [ ] Verify **Schedules**: `Weekends` only allows opening on weekdays and blocks on Sat–Sun; `09:00–17:00` blocks during window only; overnight `22:00–07:00` (Weekdays) blocks Fri 22:00 → Sat 07:00 and not Sun morning; staying in an app as the scheduled start arrives automatically closes it.
+  - [ ] Verify existing saved 9-field app limits migrate cleanly with `Every day, All day`.
 - [ ] **Optional future enhancements (backlog ideas):**
   - [ ] Configurable chess bonus duration slider (1–15 min) per app rule in `LimitsScreen` (currently fixed at `Limits.BONUS_MIN = 3`).
   - [ ] Configurable chess difficulty filter (`Mate in 2 only` vs `Mate in 2 & 3` vs `Mate in 3 only`).
@@ -182,10 +209,10 @@ Key methods:
 
 ## 7. Build & Verification Results
 
-### 7.1 Automated Chess Puzzle Test (`ChessTest.java`)
+### 7.1 Automated Chess Puzzle Test (`ChessTest30.java`)
 - Executed directly against `app/src/app/mini/ChessPuzzle.java` on JVM (with minimal `Prefs` / `Context` stubs):
-  - **12 / 12 puzzles PASSED** (9 Mate-in-2, 3 Mate-in-3).
-  - Verified legality, no pawn on rank 1/8, no initial check on Black, alternate legal move → `RES_WRONG` + exact `revertWrong()`, illegal move → `RES_ILLEGAL`, `revealHint()` origin square, full forced winning line → `RES_CHECKMATE`, branching lines (`Queen & Bishop Battery` `Kh8` branch and `Quiet Threat` `g6g5` + `Re8` wildcard branch), and `reset()`.
+  - **30 / 30 puzzles PASSED** (**19 Mate-in-1 + 11 forcing Mate-in-2**).
+  - Verified unique FENs and names (no duplicates), legality, no pawn on rank 1/8, no initial check on Black, zero extra mate-in-1 moves, every M2 starts with a forcing check, alternate legal move → `RES_WRONG` + exact `revertWrong()`, illegal move → `RES_ILLEGAL`, `revealHint()` origin square, full forced line → `RES_CHECKMATE`, `Queen & Bishop Battery` `Kh8` alternate branch, `Pawn Promotion` (`e7e8` auto-Queen), and `reset()`.
 
 ### 7.2 Time-Bank State Machine Simulation
 - Verified 6 end-to-end scenarios against the exact `Limits.java` math:
@@ -196,13 +223,26 @@ Key methods:
   5. Daily cap reached mid-banked session → chess bonus tops up exact **`3m`**.
   6. 20 rapid quit/reopen cycles (1s used per cycle) → cannot farm time (`2:40` left).
 
-### 7.3 Apples-to-Apples Release APK Build (`aapt2 + javac + R8 + zipalign + apksigner`)
-Built both branches with identical scratch `GenStrings` helper (without `DexStrip`/`DexMark`/`zopfli`, which live in gitignored `tools/`), targeting API 36 with `minSdk=21`:
+### 7.3 Schedule & Overnight Window Verification
+- Verified Python equivalence of `(Calendar.DAY_OF_WEEK + 5) % 7` day-bit mapping, `Weekends` only (`Sat–Sun`), `Weekdays 09:00–17:00`, overnight `Weekdays 22:00–07:00` (`Fri 22:00` & `Sat 02:00` active; `Sun 02:00` & `Mon 02:00` inactive), `daysMask = 0` inactive, and legacy 9-field CSV defaulting to `(127, 0, 0)`.
 
-| Branch | Signed APK Size | Raw `classes.dex` Size | `apksigner verify --min-sdk-version 21` |
+### 7.4 Apples-to-Apples Release APK Build (`aapt2 + javac + R8 + zipalign + apksigner`)
+Built with identical scratch `GenStrings` helper (without `DexStrip`/`DexMark`/`zopfli`, which live in gitignored `tools/`), targeting API 36 with `minSdk=21`:
+
+| Branch / Revision | Signed APK Size | Raw `classes.dex` Size | `apksigner verify --min-sdk-version 21` |
 | --- | --- | --- | --- |
 | `master` (`a6c7c5b`) | `120,117` bytes | `209,952` bytes | Passed |
-| `maximum-feature` | `132,405` bytes | `229,156` bytes | Passed |
-| **Delta** | **`+12,288` bytes (`+12.0 KB`)** | **`+19,204` bytes** | — |
+| `maximum-feature` (`2de937d`, 12 puzzles) | `132,405` bytes | `229,156` bytes | Passed |
+| `maximum-feature` (local, 30 easy puzzles + polish) | `132,405` bytes | `231,020` bytes | Passed |
+| `maximum-feature` (local, + strict mode + groups + schedules) | `144,693` bytes | `255,976` bytes | Passed |
+| `maximum-feature` (local, + BottomSheet IME fix + steppers + session/group unlock fix + cleanups) | **`148,789` bytes** | **`258,272` bytes** | Passed |
+| **Total delta vs `master`** | **`+28,672` bytes (`+28.0 KB`)** | **`+48,320` bytes** | — |
+
+### 7.5 Post-Device Fixes & Cleanups (Vivo `V2307`)
+- **Mid-session re-blocking fixed** (`Limits.java`, `LockService.java`): added `Limits.hasRunningSession()` so minimizing and reopening an app via Home or Recents while a session or `+3m` bonus timer runs no longer re-shows the gate (expiry, `Quit now`, or exceeding the break window still re-blocks). Replaced single `unlockOncePkg` with `unlockedOnce` set and added `Limits.groupContainsPkg()` so group and individual unlocks never wipe each other.
+- **Group blocking confirmed working** on live device (`Mini Launcher Max`, `com.minilauncher.debug`). Removed temporary `MiniLauncher` `Log.i` diagnostics from `Limits.java`.
+- **White top bar on text input & clipped sheet controls fixed** (`styles.xml`, `MainActivity.java`, `BottomSheet.java`, `LimitsScreen.java`): added explicit dark bar theme defaults, `MainActivity.syncBars()` (keeps the transparent themed status bar shown while the IME is open on API 30+, avoiding OEM `#F1F1F1` cutout shields when hidden), `BottomSheet` inset-aware `Panel.onMeasure()` + `scrollView()`, `pickAppsSheet` migrated to `.scrollView(sv)`, and replaced all 5 `SeekBar` sliders with `− / value / +` steppers + 1-tap preset chips.
+- **Standalone tests:** `bash tests/run-tests.sh` passed (`ChessTest PASS: 30 puzzles (19 M1, 11 M2, 0 M3)` and `ScheduleTest & TimeBankTest PASS`).
+- **Installed side-by-side on `V2307`:** `app/build/mini-launcher-max.apk` (`148,789` bytes) verified cleanly via `adb install -r`.
 
 Note: Official `master` builds using the author's local `tools/` (`DexStrip` + `DexMark` + optional `zopfli`) are ~`111.5 KB`, so `maximum-feature` is expected to land around **~`124 KB` (`0.12 MB`)** with the full `tools/` pipeline — still dramatically smaller than typical launchers.

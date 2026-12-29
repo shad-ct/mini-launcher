@@ -109,7 +109,7 @@ final class SettingsScreen extends Screen {
         limSv.setVisibility(View.GONE);
         addView(limSv, lsvp);
 
-        limAdd = LimitsScreen.addBar(a);
+        limAdd = LimitsScreen.addBar(a, this::refreshLimits);
         limAdd.setVisibility(View.GONE);
         addView(limAdd, UI.lp(-1, -2));
         buildTabs();

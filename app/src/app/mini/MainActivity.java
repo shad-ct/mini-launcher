@@ -95,7 +95,15 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Pal.bg));
         setContentView(root);
         chrome();
-        root.setOnApplyWindowInsetsListener((v, w) -> { Ins.set(w, this); insAll(); return w; });
+        root.setOnApplyWindowInsetsListener((v, w) -> {
+            Ins.set(w, this);
+            if (Build.VERSION.SDK_INT >= 30) {
+                boolean nowIme = w.getInsets(android.view.WindowInsets.Type.ime()).bottom > 0;
+                if (nowIme != imeOpen) { imeOpen = nowIme; syncBars(); }
+            }
+            insAll();
+            return w;
+        });
         wallView = new android.widget.ImageView(this);
         wallView.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         root.addView(wallView, new FrameLayout.LayoutParams(-1, -1));
@@ -122,12 +130,33 @@ public class MainActivity extends Activity {
         root.postDelayed(new Act(32, this), 5000);
     }
 
+    private boolean imeOpen;
+
+    @SuppressWarnings("deprecation")
+    private void syncBars() {
+        Window w = getWindow();
+        boolean light = !Pal.dark;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = w.getInsetsController();
+            if (c == null) return;
+            int m = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            c.setSystemBarsAppearance(light ? m : 0, m);
+            // Showing the transparent status bar while the IME is open avoids OEM cutout white-bar glitches on API 35+.
+            if (imeOpen || Prefs.b(Prefs.STATUS_BAR, false)) {
+                c.show(android.view.WindowInsets.Type.statusBars());
+            } else {
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(android.view.WindowInsets.Type.statusBars());
+            }
+        }
+    }
+
     @SuppressWarnings("deprecation")
     void chrome() {
         Window w = getWindow();
         boolean light = !Pal.dark;
-        w.setStatusBarColor(0);
-        w.setNavigationBarColor(0);
+        w.setStatusBarColor(Build.VERSION.SDK_INT >= 35 ? 0 : Pal.bg);
+        w.setNavigationBarColor(Build.VERSION.SDK_INT >= 35 ? 0 : Pal.bg);
         android.view.WindowManager.LayoutParams lp = w.getAttributes();
         if (Build.VERSION.SDK_INT >= 30) lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         else if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
@@ -135,14 +164,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
-            WindowInsetsController c = w.getInsetsController();
-            int m = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            c.setSystemBarsAppearance(light ? m : 0, m);
-            if (Prefs.b(Prefs.STATUS_BAR, false)) c.show(android.view.WindowInsets.Type.statusBars());
-            else {
-                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                c.hide(android.view.WindowInsets.Type.statusBars());
-            }
+            syncBars();
         } else {
             int f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;

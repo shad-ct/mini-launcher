@@ -36,8 +36,10 @@ This document tracks all requested features, completed work, open backlog items,
 | Merge `Fonts` & `Font` in Settings | Done | `Font size` moved into `FontScreen`; `Status bar` moved into `Settings → Home`; separate `Font` group removed |
 | Home apps multi-add + Text / Icons-only / Icons+text | Done | Moved `Home apps` multi-select picker into `Settings → Home`; added `Home apps style` (5 icons/row wrap in Icons-only) |
 | Split Clock/Date & Battery + visual style pickers | Done | 11 independent movable/resizable Home entities; 4 Clock styles, 5 Battery styles (incl. Ring gauge), 5 Progress bar styles (incl. Percent cards) (+0 APK bytes) |
-| **Bonus +3m time via mini chess puzzle** (`maximum-feature`) | Done (QA pending) | Verified 12 Mate-in-2/3 puzzles (12/12 JVM pass), pure-Java engine, vector board, retry + progressive hint; `+12 KB` total APK delta incl. time bank; see [MAXIMUM_FEATURE_LOG.md](MAXIMUM_FEATURE_LOG.md) |
+| **Bonus +3m time via mini chess puzzle** (`maximum-feature`) | Done (QA pending) | Verified 30 easy-to-friendly puzzles (19 M1 + 11 forcing M2, 30/30 JVM pass), pure-Java engine, vector board, retry + Hint after 2 fails; see [MAXIMUM_FEATURE_LOG.md](MAXIMUM_FEATURE_LOG.md) |
 | **Quit anytime + bank unused time** (`maximum-feature`) | Done (QA pending) | Tappable floating countdown pill (`Quit now • +MM:SS`), deferred rollover bank with anti-exploit guards (6/6 state checks pass), saved-time badge in `Screen time`; see [MAXIMUM_FEATURE_LOG.md](MAXIMUM_FEATURE_LOG.md) |
+| **Protect limits (strict mode)** (`maximum-feature`) | Done (QA pending) | Toggle in `Screen time`; adding stays instant, disabling/editing/deleting limits or groups (or turning protection off / switching challenge) requires `Wait 15s`, `Chess`, or `Math` |
+| **App groups & schedules** (`maximum-feature`) | Done (QA pending) | Named app groups sharing one combined rule/usage/session/bank/bonus, plus day masks (`Every day` / `Weekdays` / `Weekends` / custom `M–S`) and time windows (incl. overnight `22:00–07:00`) |
 
 ---
 

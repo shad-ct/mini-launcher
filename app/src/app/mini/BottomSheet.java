@@ -23,15 +23,60 @@ final class BottomSheet extends FrameLayout {
     final LinearLayout panel, content;
     final View scrim;
     final int slop;
+    View flexChild;
     boolean closing;
     float downY, startTy;
     boolean dragging;
     VelocityTracker vt;
     Runnable onClose;
 
-    /** Panel that takes over a downward drag. */
+    /** Panel that takes over a downward drag only when inner scrollables are at the top, and never overflows insets. */
     final class Panel extends LinearLayout {
         Panel(Context c) { super(c); }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int maxH = Math.max(UI.dp(120), MeasureSpec.getSize(hs));
+            int hMode = MeasureSpec.getMode(hs);
+            if (flexChild == null || hMode == MeasureSpec.UNSPECIFIED) {
+                super.onMeasure(ws, hs);
+                return;
+            }
+            // Measure fixed chrome (header, buttons, padding) first, then give the ScrollView AT_MOST the rest.
+            int innerW = MeasureSpec.makeMeasureSpec(
+                    Math.max(0, MeasureSpec.getSize(ws) - getPaddingLeft() - getPaddingRight()),
+                    MeasureSpec.EXACTLY);
+            int used = getPaddingTop() + getPaddingBottom();
+            for (int i = 0; i < getChildCount(); i++) {
+                View ch = getChildAt(i);
+                if (ch.getVisibility() == GONE || ch == flexChild) continue;
+                ch.measure(innerW, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) ch.getLayoutParams();
+                used += ch.getMeasuredHeight() + clp.topMargin + clp.bottomMargin;
+            }
+            int rem = Math.max(UI.dp(60), maxH - used);
+            flexChild.measure(innerW, MeasureSpec.makeMeasureSpec(rem, MeasureSpec.AT_MOST));
+            LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) flexChild.getLayoutParams();
+            int totalH = Math.min(maxH, used + flexChild.getMeasuredHeight() + flp.topMargin + flp.bottomMargin);
+            setMeasuredDimension(MeasureSpec.getSize(ws), totalH);
+        }
+
+        private boolean canScrollUpUnder(View v, float rx, float ry) {
+            if (!v.isShown()) return false;
+            int[] loc = new int[2];
+            v.getLocationOnScreen(loc);
+            if (rx < loc[0] || rx > loc[0] + v.getWidth() || ry < loc[1] || ry > loc[1] + v.getHeight()) {
+                return false;
+            }
+            if (v instanceof android.widget.ScrollView && v.canScrollVertically(-1)) return true;
+            if (v instanceof android.widget.SeekBar) return true;
+            if (v instanceof android.view.ViewGroup) {
+                android.view.ViewGroup g = (android.view.ViewGroup) v;
+                for (int i = g.getChildCount() - 1; i >= 0; i--) {
+                    if (canScrollUpUnder(g.getChildAt(i), rx, ry)) return true;
+                }
+            }
+            return false;
+        }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
@@ -44,7 +89,10 @@ final class BottomSheet extends FrameLayout {
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (vt != null) vt.addMovement(e);
-                    if (e.getRawY() - downY > slop) { dragging = true; return true; }
+                    if (e.getRawY() - downY > slop && !canScrollUpUnder(this, e.getRawX(), e.getRawY())) {
+                        dragging = true;
+                        return true;
+                    }
                     break;
                 default:
             }
@@ -103,9 +151,18 @@ final class BottomSheet extends FrameLayout {
         setOnApplyWindowInsetsListener((v, w) -> { ins(); return w; });
     }
 
-    /** Keyboard and nav bar: keep the sheet above them. */
+    /** Keep full-screen scrim behind system bars, while keeping panel strictly between status bar and keyboard. */
     void ins() {
-        setPadding(Ins.l, 0, Ins.r, Ins.b);
+        setPadding(0, 0, 0, 0);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panel.getLayoutParams();
+        if (lp != null) {
+            int topSafe = Ins.t + UI.dp(12);
+            if (lp.leftMargin != Ins.l || lp.topMargin != topSafe
+                    || lp.rightMargin != Ins.r || lp.bottomMargin != Ins.b) {
+                lp.setMargins(Ins.l, topSafe, Ins.r, Ins.b);
+                panel.setLayoutParams(lp);
+            }
+        }
     }
 
     BottomSheet title(int res) { return title(S.g(res)); }
@@ -181,6 +238,13 @@ final class BottomSheet extends FrameLayout {
 
     BottomSheet view(View v) {
         panel.addView(v);
+        return this;
+    }
+
+    /** Adds a flexible scrolling body that wraps when short and shrinks cleanly above the keyboard. */
+    BottomSheet scrollView(View sv) {
+        flexChild = sv;
+        panel.addView(sv, new LinearLayout.LayoutParams(-1, -2));
         return this;
     }
 

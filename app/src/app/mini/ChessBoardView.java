@@ -149,27 +149,29 @@ final class ChessBoardView extends View {
             // Faint edge coordinates (rank on left file, file on bottom rank).
             pCoord.setColor(isLight ? 0x881F242D : 0x99E8ECF2);
             if (col == 0) {
-                c.drawText(String.valueOf(8 - r), x + sq * 0.07f, y + sq * 0.27f, pCoord);
+                c.drawText(String.valueOf(8 - r), x + sq * 0.10f, y + sq * 0.28f, pCoord);
             }
             if (r == 7) {
                 String f = String.valueOf((char) ('a' + col));
                 float tw = pCoord.measureText(f);
-                c.drawText(f, x + sq - tw - sq * 0.07f, y + sq - sq * 0.08f, pCoord);
+                c.drawText(f, x + sq - tw - sq * 0.10f, y + sq - sq * 0.09f, pCoord);
             }
         }
 
-        // Legal target indicators (dot on empty square, ring on capture square).
+        // Legal target indicators (theme/square-aware contrast dot on empty square, ring on capture).
         for (int to : legalTargets) {
             int r = to / 8, col = to % 8;
+            boolean isLight = (r + col) % 2 == 0;
             float cx = (col + 0.5f) * sq, cy = (r + 0.5f) * sq;
+            int indColor = isLight ? 0x660F141E : 0x66F0F4FA;
             if (session.board[to] == '.') {
                 pMark.setStyle(Paint.Style.FILL);
-                pMark.setColor(0x881E242E);
-                c.drawCircle(cx, cy, sq * 0.16f, pMark);
+                pMark.setColor(indColor);
+                c.drawCircle(cx, cy, sq * 0.15f, pMark);
             } else {
                 pMark.setStyle(Paint.Style.STROKE);
-                pMark.setStrokeWidth(sq * 0.09f);
-                pMark.setColor(0x991E242E);
+                pMark.setStrokeWidth(sq * 0.085f);
+                pMark.setColor(indColor);
                 c.drawCircle(cx, cy, sq * 0.42f, pMark);
             }
         }
@@ -319,9 +321,24 @@ final class ChessBoardView extends View {
                 break;
 
             case 'k':
-                // King cross + double crown + flared base
-                c.drawLine(50, 11, 50, 29, pStroke);
-                c.drawLine(41, 18, 59, 18, pStroke);
+                // King cross (filled with contrasting stroke so Black's cross stays sharp on light squares)
+                tmp.moveTo(46, 9);
+                tmp.lineTo(54, 9);
+                tmp.lineTo(54, 15);
+                tmp.lineTo(61, 15);
+                tmp.lineTo(61, 22);
+                tmp.lineTo(54, 22);
+                tmp.lineTo(54, 30);
+                tmp.lineTo(46, 30);
+                tmp.lineTo(46, 22);
+                tmp.lineTo(39, 22);
+                tmp.lineTo(39, 15);
+                tmp.lineTo(46, 15);
+                tmp.close();
+                c.drawPath(tmp, pFill);
+                c.drawPath(tmp, pStroke);
+                // Double crown + flared base
+                tmp.reset();
                 tmp.moveTo(22, 86);
                 tmp.lineTo(78, 86);
                 tmp.lineTo(73, 72);

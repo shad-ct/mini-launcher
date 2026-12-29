@@ -29,13 +29,14 @@ import java.util.Random;
 /** Full-screen calm gate/blocker overlay for app limits (wait timer, math puzzle, cooldown, daily/hard block). */
 public class GateActivity extends Activity {
     static final String EX_PKG = "pkg", EX_LABEL = "lbl", EX_REASON = "rsn",
+            EX_SUBJ = "subj", EX_GRP = "grp",
             EX_CN = "cn", EX_USER = "usr", EX_KEY = "key", EX_HOME = "home";
     static volatile String showingPkg;
 
     private static final Random RNG = new Random();
     private final Handler h = new Handler(Looper.getMainLooper());
     private FrameLayout root;
-    private String pkg, label, appKey;
+    private String pkg, label, appKey, subj, groupName;
     private ComponentName cn;
     private UserHandle user;
     private int reason;
@@ -56,6 +57,7 @@ public class GateActivity extends Activity {
     private boolean bonusGrantPending;
 
     static Intent intent(Context c, String pkg, String label, int reason,
+            String subj, String groupName,
             ComponentName cn, UserHandle user, String appKey, boolean wentHome) {
         Intent i = new Intent(c, GateActivity.class)
                 .putExtra(EX_PKG, pkg)
@@ -66,6 +68,8 @@ public class GateActivity extends Activity {
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP
                         | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                         | Intent.FLAG_ACTIVITY_NO_HISTORY);
+        if (subj != null) i.putExtra(EX_SUBJ, subj);
+        if (groupName != null) i.putExtra(EX_GRP, groupName);
         if (cn != null) i.putExtra(EX_CN, cn);
         if (user != null) i.putExtra(EX_USER, user);
         if (appKey != null) i.putExtra(EX_KEY, appKey);
@@ -141,11 +145,14 @@ public class GateActivity extends Activity {
         label = i.getStringExtra(EX_LABEL);
         if (label == null || label.isEmpty()) label = Limits.appLabel(this, pkg);
         reason = i.getIntExtra(EX_REASON, Limits.REASON_GATE);
+        subj = i.getStringExtra(EX_SUBJ);
+        if (subj == null || subj.isEmpty()) subj = pkg;
+        groupName = i.getStringExtra(EX_GRP);
         cn = i.getParcelableExtra(EX_CN);
         user = i.getParcelableExtra(EX_USER);
         appKey = i.getStringExtra(EX_KEY);
         wentHome = i.getBooleanExtra(EX_HOME, false);
-        rule = Limits.get(this, pkg);
+        rule = Limits.ruleForSubj(this, subj);
         showingPkg = pkg;
         if (rule == null || !rule.hasEffect()) { unlockAndOpen(); return; }
         render(reason);
@@ -167,6 +174,13 @@ public class GateActivity extends Activity {
         appTv.setTypeface(UI.tf, Typeface.BOLD);
         appTv.setGravity(Gravity.CENTER);
         box.addView(appTv);
+
+        if (groupName != null && !groupName.isEmpty()) {
+            TextView gp = UI.tv(this, S.g(S.lim_group_sub, groupName), UI.TS_CAPTION, Pal.dim);
+            gp.setGravity(Gravity.CENTER);
+            gp.setPadding(0, UI.dp(2), 0, 0);
+            box.addView(gp);
+        }
 
         root.addView(outer, new FrameLayout.LayoutParams(-1, -1));
         applyIns();
@@ -195,6 +209,8 @@ public class GateActivity extends Activity {
             else unlockAndOpen();
         } else if (rsn == Limits.REASON_HARD) {
             showHard();
+        } else if (rsn == Limits.REASON_SCHEDULE) {
+            showScheduled();
         } else if (rsn == Limits.REASON_DAILY) {
             showDaily();
         } else if (rsn == Limits.REASON_COOLDOWN) {
@@ -251,7 +267,7 @@ public class GateActivity extends Activity {
         sb.append(rule.unlockMode == Limits.UNLOCK_GRACE
                 ? S.g(S.lim_foot_grace, rule.graceMin) : S.g(S.lim_foot_once));
         if (rule.dailyMin > 0) {
-            long left = Math.max(0, Limits.effectiveDailyMs(this, rule) - Limits.usedTodayMs(this, pkg));
+            long left = Math.max(0, Limits.effectiveDailyMs(this, subj, rule) - Limits.usedTodayForSubj(this, subj));
             sb.append(" • ").append(S.g(S.lim_left_today, Limits.fmtDuration(left)));
         }
         TextView ft = UI.tv(this, sb.toString(), UI.TS_CAPTION, Pal.dim);
@@ -421,6 +437,34 @@ public class GateActivity extends Activity {
         addBtn(btnRow(box), S.g(S.lim_go_home), true, this::cancelAndExit);
     }
 
+    private void showScheduled() {
+        LinearLayout box = card();
+        String sch = rule.scheduleSummary();
+        addSub(box, S.g(S.lim_sched_msg, sch.isEmpty() ? S.g(S.lim_sched_allday) : sch));
+        long left = rule.activeEndInMs(System.currentTimeMillis());
+        if (left < Long.MAX_VALUE) {
+            addBig(box, Limits.fmtDuration(left));
+            TextView hint = UI.tv(this, S.g(S.lim_sched_until, Limits.fmtDuration(left)), UI.TS_CAPTION, Pal.dim);
+            hint.setGravity(Gravity.CENTER);
+            hint.setPadding(0, 0, 0, UI.dp(20));
+            box.addView(hint);
+            tick = new Runnable() {
+                @Override public void run() {
+                    long rem = rule.activeEndInMs(System.currentTimeMillis());
+                    if (!rule.isActiveAt(System.currentTimeMillis()) || rem <= 0) {
+                        unlockAndOpen();
+                        return;
+                    }
+                    bigNum.setText(Limits.fmtDuration(rem));
+                    hint.setText(S.g(S.lim_sched_until, Limits.fmtDuration(rem)));
+                    h.postDelayed(this, 1000L);
+                }
+            };
+            h.postDelayed(tick, 1000L);
+        }
+        addBtn(btnRow(box), S.g(S.lim_go_home), true, this::cancelAndExit);
+    }
+
     private void addBonusOffer(LinearLayout box) {
         TextView more = UI.btn(this, S.g(S.lim_more_time), false);
         UI.clk(more, this::showChess);
@@ -446,7 +490,7 @@ public class GateActivity extends Activity {
         tick = new Runnable() {
             @Override public void run() {
                 long ms = Limits.msToMidnight();
-                if (Limits.usedTodayMs(GateActivity.this, pkg) < Limits.effectiveDailyMs(GateActivity.this, rule)) {
+                if (Limits.usedTodayForSubj(GateActivity.this, subj) < Limits.effectiveDailyMs(GateActivity.this, subj, rule)) {
                     render(rule.gate != Limits.GATE_NONE ? Limits.REASON_GATE : Limits.REASON_SESSION);
                     return;
                 }
@@ -460,7 +504,7 @@ public class GateActivity extends Activity {
     private void showCooldown() {
         LinearLayout box = card();
         addSub(box, S.g(S.lim_cool_msg));
-        final long until = Limits.cooldownUntil(this, pkg);
+        final long until = Limits.cooldownUntil(this, subj);
         final long total = Math.max(1000L, rule.cooldownMin * 60_000L);
         if (until <= System.currentTimeMillis()) {
             finishCooldown();
@@ -483,7 +527,7 @@ public class GateActivity extends Activity {
     }
 
     private void finishCooldown() {
-        Limits.clearCooldown(this, pkg);
+        Limits.clearCooldown(this, subj);
         if (rule.gate != Limits.GATE_NONE) render(Limits.REASON_GATE);
         else {
             LinearLayout box = card();
@@ -534,6 +578,13 @@ public class GateActivity extends Activity {
         appTv.setTypeface(UI.tf, Typeface.BOLD);
         appTv.setGravity(Gravity.CENTER);
         box.addView(appTv);
+
+        if (groupName != null && !groupName.isEmpty()) {
+            TextView gp = UI.tv(this, S.g(S.lim_group_sub, groupName), UI.TS_CAPTION, Pal.dim);
+            gp.setGravity(Gravity.CENTER);
+            gp.setPadding(0, UI.dp(2), 0, 0);
+            box.addView(gp);
+        }
 
         TextView meta = UI.tv(this,
                 chessSession.puzzle.name + "  •  "
@@ -589,12 +640,12 @@ public class GateActivity extends Activity {
 
         if (result == ChessPuzzle.Session.RES_CHECKMATE) {
             chessView.setLocked(true);
-            chessStatus.setTextColor(0xFF4CAF50);
+            chessStatus.setTextColor(Pal.dark ? 0xFF66BB6A : 0xFF2E7D32);
             chessStatus.setText(S.g(S.lim_chess_win, Limits.BONUS_MIN));
             if (chessHintBtn != null) chessHintBtn.setVisibility(View.GONE);
             bonusGrantPending = true;
             ChessPuzzle.advance(this);
-            Limits.grantBonus(this, pkg, Limits.BONUS_MIN);
+            Limits.grantBonus(this, subj, Limits.BONUS_MIN);
             chessTask = () -> {
                 chessTask = null;
                 if (!isFinishing() && bonusGrantPending) {
@@ -628,9 +679,9 @@ public class GateActivity extends Activity {
 
         if (result == ChessPuzzle.Session.RES_WRONG) {
             chessView.setLocked(true);
-            chessStatus.setTextColor(0xFFFF6E6E);
+            chessStatus.setTextColor(Pal.dark ? 0xFFFF6E6E : 0xFFD32F2F);
             chessStatus.setText(S.g(S.lim_chess_wrong));
-            if (chessHintBtn != null && chessSession.attempts >= 3) {
+            if (chessHintBtn != null && chessSession.attempts >= 2) {
                 chessHintBtn.setVisibility(View.VISIBLE);
             }
             chessTask = () -> {
@@ -662,7 +713,7 @@ public class GateActivity extends Activity {
         stopTick();
         hideKb();
         showingPkg = null;
-        Limits.markUnlocked(this, rule);
+        Limits.markUnlocked(this, subj, rule);
         Limits.startActive(this, pkg);
         Limits.expectLaunch(pkg);
         LockService.expectLaunch(pkg);

@@ -30,9 +30,9 @@ public class LockService extends AccessibilityService {
     private static final String P_HUD_X = "lim_hud_x", P_HUD_Y = "lim_hud_y";
     private final Handler h = new Handler(Looper.getMainLooper());
     private Runnable kick, hudTick, pendingGate, toastClear;
-    private String curPkg, hudPkg, expectPkg, kickPkg;
+    private String curPkg, hudPkg, expectPkg, kickPkg, kickSubj;
     private long expectUntil, pendingGateUntil, kickStartElapsed, kickDurMs;
-    private boolean scrOn, kickIsDaily;
+    private boolean scrOn, kickIsDaily, kickIsSchedule;
     private int kickDailyMin;
     private TextView hudView, hudMenuTitle, hudQuitBtn, toastView;
     private LinearLayout hudMenu;
@@ -44,7 +44,7 @@ public class LockService extends AccessibilityService {
                 cancelKick();
                 hideHud();
                 Limits.flushActive(LockService.this);
-                Limits.unlockOncePkg = null;
+                Limits.unlockedOnce.clear();
                 curPkg = null;
             }
         }
@@ -150,7 +150,7 @@ public class LockService extends AccessibilityService {
             cancelKick();
             hideHud();
             Limits.flushActive(this);
-            Limits.unlockOncePkg = null;
+            Limits.unlockedOnce.clear();
             if (pendingGate == null) Limits.exitingUntil = 0;
             curPkg = null;
             return;
@@ -165,13 +165,12 @@ public class LockService extends AccessibilityService {
         }
 
         if (pkg.equals(curPkg)) {
-            Limits.Rule r = Limits.get(this, pkg);
-            if (r == null || !r.hasEffect()) { hideHud(); return; }
+            if (!Limits.hasAnyRuleForPkg(this, pkg)) { hideHud(); return; }
             Limits.Check ch = Limits.check(this, pkg, true);
             if (ch != null) {
-                blockAndExit(pkg, ch.reason);
+                blockAndExit(pkg, ch.reason, ch.subj, ch.groupName);
             } else {
-                showHudIfTimed(pkg, r);
+                showHudIfTimed(pkg);
             }
             return;
         }
@@ -182,16 +181,21 @@ public class LockService extends AccessibilityService {
         cancelKick();
         hideHud();
         Limits.flushActive(this);
-        if (Limits.unlockOncePkg != null && !pkg.equals(Limits.unlockOncePkg)) {
-            Limits.unlockOncePkg = null;
+        if (!Limits.unlockedOnce.isEmpty()) {
+            java.util.Iterator<String> it = Limits.unlockedOnce.iterator();
+            while (it.hasNext()) {
+                String u = it.next();
+                if (!u.equals(pkg) && !(Limits.isGroupSubj(u) && Limits.groupContainsPkg(this, u, pkg))) {
+                    it.remove();
+                }
+            }
         }
         curPkg = pkg;
 
-        Limits.Rule r = Limits.get(this, pkg);
-        if (r == null || !r.hasEffect()) return;
+        if (!Limits.hasAnyRuleForPkg(this, pkg)) return;
         Limits.Check ch = Limits.check(this, pkg, true);
         if (ch != null) {
-            blockAndExit(pkg, ch.reason);
+            blockAndExit(pkg, ch.reason, ch.subj, ch.groupName);
             return;
         }
         Limits.startActive(this, pkg);
@@ -201,7 +205,7 @@ public class LockService extends AccessibilityService {
     @Override public void onInterrupt() { }
 
     /** Closes the blocked app immediately (GLOBAL_ACTION_HOME) and opens GateActivity right on top of Home. */
-    private void blockAndExit(String pkg, int reason) {
+    private void blockAndExit(String pkg, int reason, String subj, String groupName) {
         cancelKick();
         cancelPendingGate();
         hideHud();
@@ -209,24 +213,23 @@ public class LockService extends AccessibilityService {
         Limits.exitingPkg = pkg;
         Limits.exitingUntil = System.currentTimeMillis() + 1500L;
         curPkg = null;
-        // Close the app immediately so even if GateActivity animates in slowly or is delayed, the app is gone.
         if (reason != Limits.REASON_GATE) {
             if (goHome()) {
                 pendingGateUntil = System.currentTimeMillis() + 500L;
-                pendingGate = () -> { pendingGate = null; pendingGateUntil = 0; showGate(pkg, reason, true); };
+                pendingGate = () -> { pendingGate = null; pendingGateUntil = 0; showGate(pkg, reason, subj, groupName, true); };
                 h.postDelayed(pendingGate, 150L);
             } else {
-                showGate(pkg, reason, false);
+                showGate(pkg, reason, subj, groupName, false);
             }
         } else {
-            showGate(pkg, reason, false);
+            showGate(pkg, reason, subj, groupName, false);
         }
     }
 
-    private void showGate(String pkg, int reason, boolean wentHome) {
+    private void showGate(String pkg, int reason, String subj, String groupName, boolean wentHome) {
         hideHud();
         try {
-            startActivity(GateActivity.intent(this, pkg, Limits.appLabel(this, pkg), reason, null, null, null, wentHome));
+            startActivity(GateActivity.intent(this, pkg, Limits.appLabel(this, pkg), reason, subj, groupName, null, null, null, wentHome));
         } catch (Exception ex) {
             android.util.Log.e("MiniLauncher", "showGate failed for " + pkg, ex);
         }
@@ -235,9 +238,11 @@ public class LockService extends AccessibilityService {
     private void cancelKick() {
         if (kick != null) { h.removeCallbacks(kick); kick = null; }
         kickPkg = null;
+        kickSubj = null;
         kickStartElapsed = 0;
         kickDurMs = 0;
         kickIsDaily = false;
+        kickIsSchedule = false;
         kickDailyMin = 0;
     }
 
@@ -261,6 +266,8 @@ public class LockService extends AccessibilityService {
     private void expire(String pkg) {
         boolean sameKick = pkg.equals(kickPkg);
         boolean wasDaily = sameKick && kickIsDaily;
+        boolean wasSched = sameKick && kickIsSchedule;
+        String subj = sameKick && kickSubj != null ? kickSubj : Limits.governingSubj(this, pkg);
         int targetDailyMin = sameKick ? kickDailyMin : 0;
         long durMs = sameKick ? kickDurMs : 0L;
         long elapsedKick = sameKick && kickStartElapsed > 0 ? Math.max(0L, SystemClock.elapsedRealtime() - kickStartElapsed) : 0L;
@@ -273,26 +280,42 @@ public class LockService extends AccessibilityService {
             curPkg = null;
             return;
         }
-        Limits.Rule rr = Limits.get(this, pkg);
-        if (rr == null || !rr.hasEffect()) return;
         Limits.flushActive(this);
-        long dailyCap = Limits.effectiveDailyMs(this, rr);
-        long dailyLeft = rr.dailyMin > 0 ? dailyCap - Limits.usedTodayMs(this, pkg) : Long.MAX_VALUE;
+        if (wasSched) {
+            Limits.Check ch = Limits.check(this, pkg, true);
+            if (ch != null) {
+                blockAndExit(pkg, ch.reason, ch.subj, ch.groupName);
+                return;
+            }
+            Limits.startActive(this, pkg);
+            schedule(pkg);
+            return;
+        }
+        if (subj == null) subj = pkg;
+        Limits.Rule rr = Limits.ruleForSubj(this, subj);
+        String gname = Limits.groupNameForSubj(this, subj);
+        if (rr == null || !rr.hasEffect()) {
+            Limits.Check ch = Limits.check(this, pkg, true);
+            if (ch != null) blockAndExit(pkg, ch.reason, ch.subj, ch.groupName);
+            return;
+        }
+        long dailyCap = Limits.effectiveDailyMs(this, subj, rr);
+        long dailyLeft = rr.dailyMin > 0 ? dailyCap - Limits.usedTodayForSubj(this, subj) : Long.MAX_VALUE;
         boolean dailyElapsed = rr.dailyMin > 0 && (dailyLeft <= 1000L
                 || (wasDaily && rr.dailyMin == targetDailyMin && durMs > 0 && elapsedKick + 1000L >= durMs));
         if (dailyElapsed) {
-            Limits.ensureDailyReached(this, rr);
-            Limits.clearSession(this, pkg);
-            Limits.clearUnlock(this, pkg);
-            blockAndExit(pkg, Limits.REASON_DAILY);
-        } else if (rr.sessionMin > 0 || Limits.sessionBudgetMs(this, pkg) > 0) {
-            Limits.clearSession(this, pkg);
-            Limits.clearUnlock(this, pkg);
+            Limits.ensureDailyReached(this, subj, rr);
+            Limits.clearSession(this, subj);
+            Limits.clearUnlock(this, subj);
+            blockAndExit(pkg, Limits.REASON_DAILY, subj, gname);
+        } else if (rr.sessionMin > 0 || Limits.sessionBudgetMs(this, subj) > 0) {
+            Limits.clearSession(this, subj);
+            Limits.clearUnlock(this, subj);
             if (rr.cooldownMin > 0) {
-                Limits.setCooldown(this, rr);
-                blockAndExit(pkg, Limits.REASON_COOLDOWN);
+                Limits.setCooldown(this, subj, rr);
+                blockAndExit(pkg, Limits.REASON_COOLDOWN, subj, gname);
             } else {
-                blockAndExit(pkg, Limits.REASON_SESSION);
+                blockAndExit(pkg, Limits.REASON_SESSION, subj, gname);
             }
         } else {
             Limits.startActive(this, pkg);
@@ -300,27 +323,30 @@ public class LockService extends AccessibilityService {
         }
     }
 
-    private long remainingMs(String pkg, Limits.Rule r) {
-        return Limits.remainingMs(this, pkg);
-    }
-
     private void schedule(String pkg) {
         cancelKick();
-        Limits.Rule r = Limits.get(this, pkg);
-        if (r == null || !r.hasEffect()) { hideHud(); return; }
+        if (!Limits.hasAnyRuleForPkg(this, pkg)) { hideHud(); return; }
         Limits.startActive(this, pkg);
-        long dailyLeft = r.dailyMin > 0 ? Math.max(0, Limits.effectiveDailyMs(this, r) - Limits.usedTodayMs(this, pkg)) : Long.MAX_VALUE;
-        long budget = Limits.sessionBudgetMs(this, pkg);
-        long sessLeft = budget > 0 ? Math.max(0, budget - Limits.sessionUsedMs(this, pkg)) : Long.MAX_VALUE;
-        long fire = Math.min(dailyLeft, sessLeft);
+        String subj = Limits.governingSubj(this, pkg);
+        long timerFire = subj != null ? Limits.remainingMsForSubj(this, subj) : Long.MAX_VALUE;
+        long nextSched = Limits.nextScheduledInMs(this, pkg);
+        long fire = Math.min(timerFire, nextSched);
         if (fire == Long.MAX_VALUE) { hideHud(); return; }
         if (fire <= 0) { expire(pkg); return; }
         kickPkg = pkg;
+        kickSubj = subj;
         kickStartElapsed = SystemClock.elapsedRealtime();
         kickDurMs = fire;
-        kickIsDaily = r.dailyMin > 0 && dailyLeft <= sessLeft;
-        kickDailyMin = r.dailyMin;
-        showHudIfTimed(pkg, r);
+        kickIsSchedule = nextSched < timerFire;
+        Limits.Rule r = subj != null ? Limits.ruleForSubj(this, subj) : null;
+        if (!kickIsSchedule && r != null && r.dailyMin > 0) {
+            long dailyLeft = Math.max(0, Limits.effectiveDailyMs(this, subj, r) - Limits.usedTodayForSubj(this, subj));
+            long budget = Limits.sessionBudgetMs(this, subj);
+            long sessLeft = budget > 0 ? Math.max(0, budget - Limits.sessionUsedMs(this, subj)) : Long.MAX_VALUE;
+            kickIsDaily = dailyLeft <= sessLeft;
+            kickDailyMin = r.dailyMin;
+        }
+        showHudIfTimed(pkg);
         kick = () -> {
             kick = null;
             expire(pkg);
@@ -329,11 +355,11 @@ public class LockService extends AccessibilityService {
     }
 
     /** Shows a tiny draggable & tappable countdown pill via TYPE_ACCESSIBILITY_OVERLAY (zero extra permissions). */
-    private void showHudIfTimed(String pkg, Limits.Rule r) {
-        if (Build.VERSION.SDK_INT < 22 || (r.sessionMin <= 0 && r.dailyMin <= 0 && Limits.sessionBudgetMs(this, pkg) <= 0)) {
-            hideHud();
-            return;
-        }
+    private void showHudIfTimed(String pkg) {
+        if (Build.VERSION.SDK_INT < 22) { hideHud(); return; }
+        String subj = Limits.governingSubj(this, pkg);
+        long initLeft = subj != null ? Limits.remainingMsForSubj(this, subj) : Long.MAX_VALUE;
+        if (initLeft == Long.MAX_VALUE) { hideHud(); return; }
         if (pkg.equals(GateActivity.showingPkg)) { hideHud(); return; }
         if (hudView != null && pkg.equals(hudPkg)) return;
         hideHud();
@@ -350,7 +376,7 @@ public class LockService extends AccessibilityService {
         tv.setFontFeatureSettings("tnum");
         tv.setPadding(UI.dp(10), UI.dp(5), UI.dp(10), UI.dp(5));
         tv.setBackground(UI.box(Pal.surf & 0xE6FFFFFF, Pal.track, 1, 16));
-        tv.setText(Limits.fmtDuration(remainingMs(pkg, r)));
+        tv.setText(Limits.fmtDuration(initLeft));
 
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
@@ -421,24 +447,27 @@ public class LockService extends AccessibilityService {
                 if (hudView == null || !pkg.equals(hudPkg)) return;
                 PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
                 if (pm != null && !pm.isInteractive()) { hideHud(); return; }
-                Limits.Rule rr = Limits.get(LockService.this, pkg);
-                if (rr == null || !rr.hasEffect() || pkg.equals(GateActivity.showingPkg)) { hideHud(); return; }
-                long left = remainingMs(pkg, rr);
+                if (!Limits.hasAnyRuleForPkg(LockService.this, pkg) || pkg.equals(GateActivity.showingPkg)) { hideHud(); return; }
+                String sub = Limits.governingSubj(LockService.this, pkg);
+                if (sub == null) { hideHud(); return; }
+                Limits.Rule rr = Limits.ruleForSubj(LockService.this, sub);
+                long left = Limits.remainingMsForSubj(LockService.this, sub);
                 if (left == Long.MAX_VALUE) { hideHud(); return; }
                 if (left <= 0) { expire(pkg); return; }
                 hudView.setText(Limits.fmtDuration(left));
                 hudView.setTextColor(left <= 30_000L ? 0xFFFF6E6E : Pal.fg);
-                updateHudMenuText(pkg, rr, left);
+                updateHudMenuText(sub, rr, left);
                 h.postDelayed(this, 1000L);
             }
         };
         h.postDelayed(hudTick, 1000L);
     }
 
-    private void updateHudMenuText(String pkg, Limits.Rule r, long left) {
+    private void updateHudMenuText(String subj, Limits.Rule r, long left) {
         if (hudMenu == null || hudMenuTitle == null || hudQuitBtn == null) return;
         String dur = Limits.fmtDuration(left);
-        hudMenuTitle.setText(S.g(S.lim_pill_left, dur));
+        String gname = Limits.groupNameForSubj(this, subj);
+        hudMenuTitle.setText(gname != null ? gname + " • " + S.g(S.lim_pill_left, dur) : S.g(S.lim_pill_left, dur));
         if (r != null && r.sessionMin > 0 && left > 0) {
             hudQuitBtn.setText(S.g(S.lim_quit_now, dur));
         } else if (left > 0) {
@@ -450,14 +479,15 @@ public class LockService extends AccessibilityService {
 
     private void toggleHudMenu(String pkg) {
         if (hudMenu != null) { hideHudMenu(); return; }
-        Limits.Rule r = Limits.get(this, pkg);
+        String subj = Limits.governingSubj(this, pkg);
+        Limits.Rule r = subj != null ? Limits.ruleForSubj(this, subj) : null;
         if (r == null || hudLp == null || hudView == null) return;
         final WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (wm == null) return;
 
         Pal.load(this);
         UI.init(this);
-        long left = remainingMs(pkg, r);
+        long left = Limits.remainingMsForSubj(this, subj);
         if (left == Long.MAX_VALUE) left = 0L;
 
         LinearLayout card = UI.col(this);
@@ -494,7 +524,7 @@ public class LockService extends AccessibilityService {
         hudMenu = card;
         hudMenuTitle = title;
         hudQuitBtn = quit;
-        updateHudMenuText(pkg, r, left);
+        updateHudMenuText(subj, r, left);
 
         card.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
         int cw = card.getMeasuredWidth();
@@ -542,7 +572,8 @@ public class LockService extends AccessibilityService {
         cancelKick();
         cancelPendingGate();
         hideHud();
-        Limits.Rule r = Limits.get(this, pkg);
+        String subj = Limits.governingSubj(this, pkg);
+        Limits.Rule r = subj != null ? Limits.ruleForSubj(this, subj) : null;
         long saved = Limits.quitAndBank(this, pkg);
         Limits.exitingPkg = pkg;
         Limits.exitingUntil = System.currentTimeMillis() + 1500L;

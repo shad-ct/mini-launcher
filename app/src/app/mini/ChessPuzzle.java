@@ -6,15 +6,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Self-contained mini chess engine (move legality, check/checkmate) and 12 mathematically
- * verified Mate-in-2 / Mate-in-3 puzzles used by GateActivity to earn bonus app time.
+ * Self-contained mini chess engine (move legality, check/checkmate) and 30 mathematically
+ * verified easy-to-friendly Mate-in-1 / Mate-in-2 puzzles used by GateActivity for bonus time.
  */
 final class ChessPuzzle {
     static final class Puzzle {
         final String name;
         final String fen;
         final int movesToMate;
-        /** Compact winning tree: "keyMove|reply1:next,reply2:next" recursively using ';' and '>' for M3. */
+        /** Compact winning tree: "keyMove|reply1:next,reply2:next" recursively. */
         final String line;
 
         Puzzle(String name, String fen, int movesToMate, String line) {
@@ -26,65 +26,136 @@ final class ChessPuzzle {
     }
 
     /**
-     * All 12 positions verified offline to have:
-     * - legal positions with White to move
-     * - a UNIQUE forcing first move (no shorter mate-in-1 shortcuts)
+     * All 30 positions verified offline to have:
+     * - legal positions with White to move (no pawns on rank 1/8, Black not already in check)
+     * - a UNIQUE forcing first move (19 Mate-in-1 + 11 forcing Mate-in-2, zero quiet moves)
      * - exact checkmate against EVERY legal Black defense within movesToMate moves.
      *
      * Encoding of `line`:
      *   "<whiteUci>" (immediate mate)
      *   "<whiteUci>|<blackUci>:<subline>,<blackUci>:<subline>,..."
-     *   If a Black reply uses "*" as the key, it matches any unlisted reply.
      */
     static final Puzzle[] ALL = {
-        // 1. Paul Morphy's Opera Game (1858) - Mate in 2: 1. Qb8+ Nxb8 2. Rd8#
+        // 1. Scholar's Mate - Mate in 1: 1. Qxf7#
+        new Puzzle("Scholar's Mate",
+                "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR", 1,
+                "h5f7"),
+        // 2. Opera Game (Morphy) - Mate in 2: 1. Qb8+ Nxb8 2. Rd8#
         new Puzzle("Opera Game",
                 "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4", 2,
                 "b3b8|d7b8:d1d8"),
-        // 2. Classic Smothered Mate - Mate in 2: 1. Qg8+ Rxg8 2. Nf7#
+        // 3. Back-Rank Rook - Mate in 1: 1. Re8#
+        new Puzzle("Back-Rank Rook",
+                "6k1/5ppp/8/8/8/8/5PPP/4R1K1", 1,
+                "e1e8"),
+        // 4. Smothered Mate - Mate in 2: 1. Qg8+ Rxg8 2. Nf7#
         new Puzzle("Smothered Mate",
                 "5r1k/6pp/7N/3Q4/8/8/5PPP/6K1", 2,
                 "d5g8|f8g8:h6f7"),
-        // 3. Back-Rank Queen Sacrifice - Mate in 2: 1. Qe8+ Rxe8 2. Rxe8#
+        // 5. Arabian Mate - Mate in 1: 1. Rh7#
+        new Puzzle("Arabian Mate",
+                "7k/5R2/5N2/8/8/8/6PP/6K1", 1,
+                "f7h7"),
+        // 6. Back-Rank Sacrifice - Mate in 2: 1. Qe8+ Rxe8 2. Rxe8#
         new Puzzle("Back-Rank Sacrifice",
                 "3r2k1/5ppp/8/4Q3/8/8/5PPP/4R1K1", 2,
                 "e5e8|d8e8:e1e8"),
-        // 4. Legal's Trap - Mate in 2: 1. Nf6+ gxf6 2. Bxf7#
-        new Puzzle("Legal's Trap",
-                "r2qkb1r/pp2nppp/3p4/2pNN1B1/2BnP3/3P4/PPP2PPP/R2bK2R", 2,
-                "d5f6|g7f6:c4f7"),
-        // 5. Queen & Bishop Battery - Mate in 2: 1. Qxf7+ Rxf7 2. Re8# (or 1...Kh8 2. Qxf8#)
+        // 7. Ladder Mate - Mate in 1: 1. Rb8#
+        new Puzzle("Ladder Mate",
+                "4k3/R7/8/8/8/8/1R6/6K1", 1,
+                "b2b8"),
+        // 8. Queen & Bishop Battery - Mate in 2: 1. Qxf7+ Rxf7 2. Re8# (or ...Kh8 2. Qxf8#)
         new Puzzle("Queen & Bishop Battery",
                 "5rk1/5ppp/8/8/2B5/5Q2/5PPP/4R1K1", 2,
                 "f3f7|f8f7:e1e8,g8h8:f7f8"),
-        // 6. Damiano's Quiet Move - Mate in 2: 1. Qh6 (threatening Qg7#; 1...g5 2. Qxg5#)
-        new Puzzle("Quiet Threat",
-                "5rk1/5p1p/5Bp1/7Q/8/8/6PP/6K1", 2,
-                "h5h6|g6g5:h6g5,*:h6g7"),
-        // 7. Diagonal Corner Mate - Mate in 2: 1. Qxf7+ Kh8 2. Qg8#
+        // 9. Smothered Knight - Mate in 1: 1. Nf7#
+        new Puzzle("Smothered Knight",
+                "6rk/6pp/7N/8/8/8/5PPP/6K1", 1,
+                "h6f7"),
+        // 10. Legal's Trap - Mate in 2: 1. Nf6+ gxf6 2. Bxf7#
+        new Puzzle("Legal's Trap",
+                "r2qkb1r/pp2nppp/3p4/2pNN1B1/2BnP3/3P4/PPP2PPP/R2bK2R", 2,
+                "d5f6|g7f6:c4f7"),
+        // 11. Bishop-Supported Kiss - Mate in 1: 1. Qxh7#
+        new Puzzle("Bishop-Supported Kiss",
+                "5rk1/5ppp/6B1/7Q/8/8/6PP/6K1", 1,
+                "h5h7"),
+        // 12. Corner Mate - Mate in 2: 1. Qxf7+ Kh8 2. Qg8#
         new Puzzle("Corner Mate",
                 "6k1/5p2/5Qp1/8/2B5/8/6PP/6K1", 2,
                 "f6f7|g8h8:f7g8"),
-        // 8. Double Rook Back-Rank - Mate in 2: 1. Rxd8+ Rxd8 2. Rxd8#
+        // 13. Queen + Knight Strike - Mate in 1: 1. Qxh7#
+        new Puzzle("Queen + Knight Strike",
+                "r4rk1/ppp2ppp/8/6N1/8/3Q4/PPP2PPP/6K1", 1,
+                "d3h7"),
+        // 14. Pawn Promotion Sacrifice - Mate in 2: 1. e8=Q+ Rxe8 2. Rxe8#
+        new Puzzle("Pawn Promotion",
+                "r5k1/4Pppp/8/8/8/8/5PPP/4R1K1", 2,
+                "e7e8|a8e8:e1e8"),
+        // 15. Bishop + Rook Lift - Mate in 1: 1. Rg3#
+        new Puzzle("Bishop + Rook Lift",
+                "5rk1/5p1p/5B2/8/8/7R/5PPP/6K1", 1,
+                "h3g3"),
+        // 16. Double Rook Sacrifice - Mate in 2: 1. Rxd8+ Rxd8 2. Rxd8#
         new Puzzle("Double Rook Sacrifice",
                 "r2r2k1/5ppp/8/8/8/8/3R1PPP/3R2K1", 2,
                 "d2d8|a8d8:d1d8"),
-        // 9. Morphy Rook Deflection - Mate in 2: 1. Qxb8+ Rd8 2. Qxd8#
+        // 17. Queenside Battery - Mate in 1: 1. Qxb7#
+        new Puzzle("Queenside Battery",
+                "1kr5/ppp5/8/8/8/1Q6/1R3PPP/6K1", 1,
+                "b3b7"),
+        // 18. Rook Deflection - Mate in 2: 1. Qxb8+ Rd8 2. Qxd8#
         new Puzzle("Rook Deflection",
                 "1n2kb1r/p2r1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4", 2,
                 "b3b8|d7d8:b8d8"),
-        // 10. Lolli's Queen Sacrifice - Mate in 3: 1. Qxh7+ Kxh7 2. Rh3+ Kg8 3. Rh8#
-        new Puzzle("Lolli's Sacrifice",
-                "r4rk1/5p1p/5Bp1/7Q/8/6R1/6PP/6K1", 3,
-                "h5h7|g8h7:g3h3|h7g8:h3h8"),
-        // 11. Philidor's Legacy - Mate in 3: 1. Nh6+ Kh8 2. Qg8+ Rxg8 3. Nf7#
-        new Puzzle("Philidor's Legacy",
-                "5rk1/5Npp/7p/3Q4/8/8/5PPP/6K1", 3,
-                "f7h6|g8h8:d5g8|f8g8:h6f7"),
-        // 12. Double Sacrifice Back-Rank - Mate in 3: 1. Rxd8+ Rxd8 2. Qe8+ Rxe8 3. Rxe8#
-        new Puzzle("Double Sacrifice",
-                "2rr2k1/p4ppp/8/8/8/4Q3/P4PPP/3RR1K1", 3,
-                "d1d8|c8d8:e3e8|d8e8:e1e8"),
+        // 19. Diagonal Ambush - Mate in 1: 1. Qf8#
+        new Puzzle("Diagonal Ambush",
+                "k7/pp6/2B5/8/8/Q7/PP3PPP/6K1", 1,
+                "a3f8"),
+        // 20. Deflecting the Guard - Mate in 2: 1. Qxd8+ Rxd8 2. Rxd8#
+        new Puzzle("Deflecting the Guard",
+                "2r3k1/5ppp/8/8/3Q4/8/5PPP/3R2K1", 2,
+                "d4d8|c8d8:d1d8"),
+        // 21. Pawn-Guarded Finish - Mate in 1: 1. Qg7#
+        new Puzzle("Pawn-Guarded Finish",
+                "6k1/5p1p/5PpQ/8/8/8/6PP/6K1", 1,
+                "h6g7"),
+        // 22. Pinned Back Rank - Mate in 2: 1. Qxe8+ Rxe8 2. Rxe8#
+        new Puzzle("Pinned Back Rank",
+                "2r1r1k1/5ppp/8/8/8/4Q3/5PPP/3RR1K1", 2,
+                "e3e8|c8e8:e1e8"),
+        // 23. Corridor Rook - Mate in 1: 1. Rh8#
+        new Puzzle("Corridor Rook",
+                "k7/8/1K6/8/8/8/7R/8", 1,
+                "h2h8"),
+        // 24. Corner Rook - Mate in 1: 1. Ra8#
+        new Puzzle("Corner Rook",
+                "5k2/R4p2/5K2/8/8/8/8/8", 1,
+                "a7a8"),
+        // 25. Pinned-Pawn Knight Mate - Mate in 1: 1. Ng6#
+        new Puzzle("Knight & Rook Pin",
+                "6rk/4N1pp/8/8/8/7R/5PPP/6K1", 1,
+                "e7g6"),
+        // 26. Queen & Bishop Queenside - Mate in 1: 1. Qxc7#
+        new Puzzle("Queenside Strike",
+                "2kr4/ppp5/8/8/5B2/2Q5/PPP2PPP/6K1", 1,
+                "c3c7"),
+        // 27. Corridor Queen - Mate in 1: 1. Qc8#
+        new Puzzle("Corridor Queen",
+                "6k1/5ppp/8/8/2Q5/8/5PPP/6K1", 1,
+                "c4c8"),
+        // 28. King & Queen Edge - Mate in 1: 1. Qg7#
+        new Puzzle("King & Queen Edge",
+                "7k/8/5KQ1/8/8/8/8/8", 1,
+                "g6g7"),
+        // 29. Knight & Queen Strike - Mate in 1: 1. Nf7#
+        new Puzzle("Knight & Queen Mate",
+                "r5rk/5ppp/7N/8/8/3Q4/5PPP/6K1", 1,
+                "h6f7"),
+        // 30. Damiano Kiss - Mate in 1: 1. Qxf8#
+        new Puzzle("Damiano Kiss",
+                "5r1k/6pp/5Q2/8/6P1/8/5P1P/6K1", 1,
+                "f6f8"),
     };
 
     private static final String P_IDX = "chess_idx";
